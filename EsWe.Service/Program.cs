@@ -302,9 +302,9 @@ public partial class Program
             display = "standalone",
             icons = new object[]
             {
-                new { sizes = "192x192", src = $"{prefix}/assets/logo/logo-192x192.png", type = "image/png" },
-                new { sizes = "512x512", src = $"{prefix}/assets/logo/logo-512x512.png", type = "image/png", purpose = "any" },
-                new { sizes = "512x512", src = $"{prefix}/assets/logo/maskable-512x512.png", type = "image/png", purpose = "maskable" }
+                new { sizes = "192x192", src = $"{prefix}/assets/logo/logo-192x192.png?v=2", type = "image/png" },
+                new { sizes = "512x512", src = $"{prefix}/assets/logo/logo-512x512.png?v=2", type = "image/png", purpose = "any" },
+                new { sizes = "512x512", src = $"{prefix}/assets/logo/maskable-512x512.png?v=2", type = "image/png", purpose = "maskable" }
             },
             id = $"{prefix}/?pwa_version=1",
             lang = "en",
