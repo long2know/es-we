@@ -110,12 +110,11 @@ internal sealed class TestSite : IAsyncDisposable
             .Select(sql => string.Concat(sql.Where(ch => !char.IsWhiteSpace(ch)))).ToArray();
     }
 
-    public async Task StartAsync()
+    private static ProcessStartInfo IsolatedDotnet(string directory)
     {
-        if (service is not null) throw new InvalidOperationException("Site is already running");
         var start = new ProcessStartInfo("dotnet")
         {
-            WorkingDirectory = root,
+            WorkingDirectory = directory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true
@@ -125,14 +124,48 @@ internal sealed class TestSite : IAsyncDisposable
         foreach (var key in new[] { "PATH", "SystemRoot", "DOTNET_ROOT", "LD_LIBRARY_PATH", "LANG" })
             if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
         foreach (var key in new[] { "HOME", "USERPROFILE", "DOTNET_CLI_HOME", "TMPDIR", "TEMP", "TMP" })
-            start.Environment[key] = root;
+            start.Environment[key] = directory;
         start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         start.Environment["Logging__LogLevel__Default"] = "Warning";
         start.Environment["Logging__LogLevel__Microsoft.Hosting.Lifetime"] = "Information";
-        start.Environment["BASE_URL"] = Prefix;
         start.Environment["ALL_PROXY"] = "http://127.0.0.1:1";
         start.Environment["NO_PROXY"] = "127.0.0.1,localhost";
+        return start;
+    }
+
+    public async Task<int> HealthProbeAsync(string baseUrl)
+    {
+        var target = address ?? throw new InvalidOperationException("Site not started");
+        var directory = Directory.CreateDirectory(Path.Combine(root, "probe")).FullName;
+        var start = IsolatedDotnet(directory);
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "EsWe.Service.dll"));
+        start.ArgumentList.Add("--health-probe");
+        start.Environment["ASPNETCORE_HTTP_PORTS"] = target.Port.ToString();
+        start.Environment["EsWe__BaseUrl"] = baseUrl;
+        using var probe = Process.Start(start) ?? throw new InvalidOperationException("Probe did not start");
+        try
+        {
+            await Task.WhenAll(probe.WaitForExitAsync(), probe.StandardOutput.ReadToEndAsync(),
+                probe.StandardError.ReadToEndAsync()).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            if (!probe.HasExited)
+            {
+                probe.Kill();
+                await probe.WaitForExitAsync();
+            }
+        }
+        Assert.Empty(Directory.EnumerateFileSystemEntries(directory).Select(Path.GetFileName));
+        return probe.ExitCode;
+    }
+
+    public async Task StartAsync()
+    {
+        if (service is not null) throw new InvalidOperationException("Site is already running");
+        var start = IsolatedDotnet(root);
+        start.Environment["BASE_URL"] = Prefix;
         foreach (var (key, value) in Settings)
             start.Environment[Runtime + key] = value;
         if (ProviderCertificate is not null)

@@ -48,6 +48,10 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.licenses=MIT" \
             --tag es-we:verify .
+          docker image inspect es-we:verify | jq -e '.[0].Config |
+            (.ExposedPorts | has("3000/tcp")) and
+            (.Env | index("ASPNETCORE_HTTP_PORTS=3000") != null) and
+            .Healthcheck.Test == ["CMD", "dotnet", "EsWe.Service.dll", "--health-probe"]'
           echo "image-id=$(docker image inspect es-we:verify --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
       - name: Install Playwright Chromium
         working-directory: client
@@ -58,12 +62,12 @@ jobs:
         env:
           ESWE_IMAGE: es-we:verify
           EXPECTED_IMAGE_ID: ${{ steps.build.outputs.image-id }}
-          ESWE_HTTP_PORT: '0'
-          EsWe__SharedLibraryOnly: 'false'
-          EsWe__SharedRomScanInterval: '0'
-          EsWe__SharedRomMetadataEnabled: 'false'
-          EsWe__MsleuthHost: ''
-          EsWe__MsleuthFallbackHost: ''
+          ESWE_HOST_PORT: '0'
+          ESWE_SHARED_LIBRARY_ONLY: 'false'
+          ESWE_SHARED_ROM_SCAN_INTERVAL: '0'
+          ESWE_SHARED_ROM_METADATA_ENABLED: 'false'
+          ESWE_MSLEUTH_HOST: ''
+          ESWE_MSLEUTH_FALLBACK_HOST: ''
         run: |
           set -euo pipefail
           export COMPOSE_PROJECT_NAME="eswe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -72,12 +76,12 @@ jobs:
           export ESWE_DATA_SOURCE="$fixture/data"
           export ESWE_ROM_SOURCE="$fixture/roms"
           export ESWE_BIOS_SOURCE="$fixture/bios"
-          export RETROASSEMBLY_EMULATION_SOURCE="$fixture/emulation"
-          export BASE_URL=/
-          export RETROASSEMBLY_RUN_TIME_DATA_DIRECTORY=/app/data/catalog
-          PUID=$(id -u)
-          PGID=$(id -g)
-          export PUID PGID
+          export ESWE_EMULATION_SOURCE="$fixture/emulation"
+          export ESWE_BASE_URL=/
+          export ESWE_DATA_DIRECTORY=/app/data/catalog
+          ESWE_UID=$(id -u)
+          ESWE_GID=$(id -g)
+          export ESWE_UID ESWE_GID
           mkdir -p "$fixture"/{data/catalog,roms/nes,bios,emulation/storage/downloaded_media}
           printf 'synthetic fixture\n' > "$ESWE_ROM_SOURCE/nes/marker.txt"
 
@@ -108,8 +112,8 @@ jobs:
               test -s /app/THIRD-PARTY-NOTICES
               test -s /app/wwwroot/index.html
               ! command -v node'
-            origin="http://$(compose port es-we 8000)"
-            url="$origin${BASE_URL%/}"
+            origin="http://$(compose port es-we 3000)"
+            url="$origin${ESWE_BASE_URL%/}"
             curl --fail --silent --show-error --max-time 10 "$url/health" | jq -e '.status == "ok"'
           }
 
@@ -130,7 +134,7 @@ jobs:
 
           files+=(-f docker-compose.esde.yml)
           mounts=$(jq -c '.["/app/emulation"] = false' <<< "$mounts")
-          BASE_URL=/games/es-we
+          ESWE_BASE_URL=/games/es-we
           start --force-recreate
           test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' "$origin/health")" = 404
           session=$(account login)
@@ -183,9 +187,9 @@ jobs:
             for buffer in "$scratch"/ASPNETCORE_*.tmp; do test ! -e "$buffer"; done'
 
           # Give each browser run an empty database and no pre-existing accounts.
-          unset RETROASSEMBLY_RUN_TIME_DATA_DIRECTORY
-          for BASE_URL in / /games/es-we; do
-            ESWE_DATA_SOURCE="$fixture/browser-${BASE_URL##*/}"
+          unset ESWE_DATA_DIRECTORY
+          for ESWE_BASE_URL in / /games/es-we; do
+            ESWE_DATA_SOURCE="$fixture/browser-${ESWE_BASE_URL##*/}"
             mkdir "$ESWE_DATA_SOURCE"
             start --force-recreate
             (cd client && ESWE_TEST_URL="$url" npm run test:e2e)

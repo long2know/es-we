@@ -36,17 +36,35 @@ export interface LibraryLoaderData extends CommonLoaderData {
 
 export async function loadPageData<T extends CommonLoaderData = CommonLoaderData>({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url)
-  const path = stripBasePath(`${url.pathname}${url.search}`)
+  const path = stripBasePath(url.pathname)
   if (!path || path.startsWith('//')) {
     throw new Response(null, { status: 404 })
   }
 
-  const response = await fetch(`${withBasePath('/api/v1/page')}?${new URLSearchParams({ path })}`, {
+  const page = path.replace(/\/+$/u, '') || '/_root'
+  const endpoint = withBasePath(`${page}.data`)
+  const response = await fetch(`${endpoint}${url.search}`, {
     cache: 'no-store',
     credentials: 'same-origin',
-    redirect: 'error',
+    headers: { Accept: 'application/json' },
+    redirect: 'manual',
     signal: request.signal,
   })
+  const redirected = response.type === 'opaqueredirect' || [301, 302, 303, 307, 308].includes(response.status)
+  const isLibrary = page === '/library' || page.startsWith('/library/')
+  if (redirected || (response.status === 401 && isLibrary)) {
+    await response.body?.cancel()
+    // A session can expire before the page loader runs. Never return to the data endpoint or follow a provider URL.
+    if (!isLibrary) {
+      throw new Response(null, { status: 502 })
+    }
+    const login = new URL(withBasePath('/login'), url.origin)
+    const returnTo = getPublicRedirectPath(`${url.pathname}${url.search}`)
+    if (returnTo && returnTo !== withBasePath('/library')) {
+      login.searchParams.set('redirect_to', returnTo)
+    }
+    throw replace(login.href)
+  }
   if (!response.ok) {
     throw response
   }

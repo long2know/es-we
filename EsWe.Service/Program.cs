@@ -8,16 +8,24 @@ namespace EsWe.Service;
 
 public partial class Program
 {
+    private const int DefaultHttpPort = 3000;
     private static readonly string[] ReadMethods = [HttpMethods.Get, HttpMethods.Head];
 
-    public static void Main(string[] args)
+    public static async Task<int> Main(string[] args)
     {
+        var probe = args.Contains("--health-probe");
         var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
-            Args = args,
+            Args = probe ? [.. args.Where(arg => arg != "--health-probe")] : args,
             WebRootPath = Directory.Exists(webRoot) ? webRoot : null
         });
+        if (probe)
+            return await ProbeAsync(builder.Configuration);
+        if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
+            string.IsNullOrWhiteSpace(builder.Configuration["HTTP_PORTS"]))
+            builder.WebHost.UseUrls($"http://0.0.0.0:{DefaultHttpPort}");
+
         var options = EsWeOptions.Load(builder.Configuration, builder.Environment);
         if (options.EnableSharedRomLibrary)
         {
@@ -52,13 +60,53 @@ public partial class Program
         Api.MapActivity(api);
         Api.MapSaves(api);
         Api.MapPages(api);
+        Api.MapRouteData(app);
 
         app.MapMethods("/health", ReadMethods, () => Results.Ok(new { status = "ok" }));
         app.MapMethods("/manifest.webmanifest", ReadMethods, Manifest);
         app.MapMethods("/robots.txt", ReadMethods, () =>
             Results.Text("User-agent: *\n" + (options.AllowCrawler ? "Allow: /" : "Disallow: /")));
         MapClient(app, options);
-        app.Run();
+        await app.RunAsync();
+        return 0;
+    }
+
+    private static async Task<int> ProbeAsync(IConfiguration configuration)
+    {
+        try
+        {
+            var mount = EsWeOptions.NormalizeBaseUrl(configuration["EsWe:BaseUrl"] ?? configuration["BASE_URL"]).TrimEnd('/');
+            var port = DefaultHttpPort;
+            if (configuration["urls"] is { Length: > 0 } urls)
+            {
+                var address = urls.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                    .Select(BindingAddress.Parse)
+                    .FirstOrDefault(endpoint => endpoint.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase));
+                if (address == null)
+                    return 1;
+                port = address.Port;
+            }
+            else if (configuration["HTTP_PORTS"] is { Length: > 0 } ports && !int.TryParse(ports.Split(';')[0], out port))
+                return 1;
+            if (port is < 1 or > 65535)
+                return 1;
+
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
+            {
+                Timeout = TimeSpan.FromSeconds(3),
+                MaxResponseContentBufferSize = 4096
+            };
+            using var response = await http.GetAsync($"http://127.0.0.1:{port}{mount}/health");
+            if (response.StatusCode != HttpStatusCode.OK)
+                return 1;
+            var health = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>();
+            return health?.GetValueOrDefault("status") == "ok" ? 0 : 1;
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException
+                                     or InvalidOperationException or FormatException or ArgumentException)
+        {
+            return 1;
+        }
     }
 
     private static void UseBasePath(WebApplication app, string baseUrl)
@@ -148,7 +196,10 @@ public partial class Program
         else if (user == null && (path.StartsWithSegments("/library") || path == "/library.data"))
         {
             var login = $"{c.Request.PathBase}/login";
-            var target = c.Request.GetEncodedPathAndQuery();
+            // Re-encoding the decoded path collapses a literal %252F to a slash escape.
+            var raw = c.Features.Get<IHttpRequestFeature>()?.RawTarget;
+            var target = raw?.StartsWith($"{c.Request.PathBase}/library", StringComparison.Ordinal) == true
+                ? raw : c.Request.GetEncodedPathAndQuery();
             c.Response.Redirect(target == $"{c.Request.PathBase}/library"
                 ? login : QueryHelpers.AddQueryString(login, "redirect_to", target));
             return;
@@ -181,6 +232,8 @@ public partial class Program
         IResult Document(HttpContext c)
         {
             c.Response.Headers.CacheControl = "private, no-store";
+            if (c.Request.RouteValues["collectionId"] is string collectionId)
+                Api.RequireCollection(c, collectionId);
             var redirect = DocumentRedirect(c, options);
             if (redirect is not null)
                 return Results.LocalRedirect(redirect);

@@ -64,6 +64,12 @@ internal static partial class Api
     internal static bool IsAdmin(HttpContext c) =>
         Current(c) is { } user && (EffectiveAuthMode(c) == "authentik" ? AuthentikAdmin(c) : user.Id == ManagedOwnerId(c));
 
+    internal static void RequireCollection(HttpContext c, string collectionId)
+    {
+        using var db = Open(c);
+        RequireCollection(db, CollectionUserId(c), collectionId);
+    }
+
     internal static string Visible(HttpContext c, string alias = "r")
     {
         var options = Options(c);

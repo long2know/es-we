@@ -18,7 +18,7 @@ RUN dotnet publish EsWe.Service/EsWe.Service.csproj -c Release --no-restore -p:U
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0.1-resolute@sha256:7307feb1b08419ff3d001b9f0280fbc090f5ec31f8de3caddac5b460e9e284a9
 WORKDIR /app
-ENV ASPNETCORE_HTTP_PORTS=8000 \
+ENV ASPNETCORE_HTTP_PORTS=3000 \
     ASPNETCORE_ENVIRONMENT=Production \
     HOME=/app/data
 COPY --from=publish /publish/ ./
@@ -26,12 +26,7 @@ COPY LICENSE THIRD-PARTY-NOTICES ./
 RUN mkdir -p /app/data && chown "$APP_UID:$APP_UID" /app/data
 USER $APP_UID
 VOLUME ["/app/data"]
-EXPOSE 8000
-
-# The Ubuntu runtime has Bash but no curl or wget. Probe Kestrel without installing extra packages.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD bash -ec 'base="${EsWe__BaseUrl:-${BASE_URL:-/}}"; \
-        exec 3<>/dev/tcp/127.0.0.1/8000; \
-        printf "GET %s/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" "${base%/}" >&3; \
-        read -r _ status _ <&3; test "$status" = 200'
+EXPOSE 3000
+HEALTHCHECK --interval=10s --timeout=4s --start-period=30s --retries=5 \
+    CMD ["dotnet", "EsWe.Service.dll", "--health-probe"]
 ENTRYPOINT ["dotnet", "EsWe.Service.dll"]

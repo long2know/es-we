@@ -3,6 +3,87 @@ namespace EsWe.Tests;
 public sealed class Pages
 {
     [Theory]
+    [InlineData("GET", "")]
+    [InlineData("HEAD", "")]
+    [InlineData("GET", ".data")]
+    [InlineData("HEAD", ".data")]
+    public async Task ForeignCollectionDocumentsAndDataReturnPrivateNotFound(string method, string suffix)
+    {
+        await using var site = new TestSite();
+        await site.StartAsync();
+        using var owner = site.Client();
+        using var other = site.Client("other");
+        const string name = "Private weekend shortlist";
+        const string file = "PrivateMember.nes";
+        var rom = await owner.UploadRom(file);
+        var collection = await owner.Api("POST", "collections", new { name }, 201);
+        var id = collection.Text("id");
+        (await owner.Api("PUT", $"collections/{id}/roms/{rom.Text("id")}")).Is(null);
+        var path = $"library/collections/{id}{suffix}";
+        using var denied = await other.Request(method, path, status: 404);
+        denied.Private();
+        Assert.Null(denied.Headers.Location);
+        var body = await denied.Content.ReadAsStringAsync();
+        if (method == "HEAD") Assert.Empty(body);
+        Assert.DoesNotContain(name, body);
+        Assert.DoesNotContain(file, body);
+        Assert.DoesNotContain(rom.Text("id"), body);
+
+        using var allowed = await owner.Request(method, path);
+        allowed.Private();
+        Assert.Equal(suffix == "" ? "text/html" : "text/x-script", allowed.Content.Headers.ContentType?.MediaType);
+        if (method == "GET" && suffix == ".data")
+        {
+            var data = await allowed.Content.ReadAsStringAsync();
+            Assert.Contains(name, data);
+            Assert.Contains(file, data);
+        }
+    }
+
+    [Fact]
+    public async Task GameDataUnderNestedBaseRevalidatesTheSameEscapedUrlAfterCoreChanges()
+    {
+        await using var site = new TestSite(mounted: true) { Prefix = "/games/retro" };
+        site.Source("roms/nes/Nested/Game.nes", Cartridge());
+        await site.StartAsync();
+        using var http = site.Client();
+        var id = (await http.Get("roms")).Rom("Nested/Game.nes").Text("id");
+        var state = await http.Api("POST", "states", State(id));
+        const string path = "library/platform/nes/rom/Nested%2FGame.nes";
+        var dataUrl = $"{path}.data?rom_id={id}";
+        var coreUrl = $"preference/roms/{id}/core";
+
+        async Task<JsonElement> Load(string? selected)
+        {
+            var expected = await http.Page($"/{path}?rom_id={id}");
+            using var result = await http.Request("GET", dataUrl, null, 200, ("Accept", "application/json"));
+            result.Private();
+            Assert.Equal("application/json", result.Content.Headers.ContentType?.MediaType);
+            var data = JsonElement.Parse(await result.Content.ReadAsByteArrayAsync());
+            data.Is(expected);
+            Assert.Equal(id, data.GetProperty("rom").Text("id"));
+            Assert.Equal(selected ?? "fceumm", data.Text("core"));
+            data.GetProperty("gameCorePreference").Is(new { @override = selected, platformCore = "fceumm" });
+            return data;
+        }
+
+        (await Load(null)).GetProperty("state").Is(state);
+        (await http.Api("PUT", coreUrl, new { core = "nestopia" })).Is(new { core = "nestopia" });
+        (await Load("nestopia")).GetProperty("state").Is(null);
+        using var legacy = await http.Request("GET", dataUrl);
+        legacy.Private();
+        Assert.Equal("text/x-script", legacy.Content.Headers.ContentType?.MediaType);
+        var stream = await legacy.Content.ReadAsStringAsync();
+        Assert.Contains(id, stream);
+        Assert.Contains("gameCorePreference", stream);
+        (await http.Api("PUT", coreUrl, new { core = (string?)null })).Is(new { core = (string?)null });
+        (await Load(null)).GetProperty("state").Is(state);
+        using var missing = await http.Request("GET", $"{path}.data?rom_id=missing", null, 404, ("Accept", "application/json"));
+        missing.Private();
+        Assert.DoesNotContain(id, await missing.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("/games/retro")]
     public async Task DeploymentPrefixAppliesToDocumentRoutesAuthReturnsPwaAndJson(string prefix)
@@ -13,6 +94,8 @@ public sealed class Pages
         using var signedIn = site.Client();
         if (prefix != "")
         {
+            Assert.Equal(0, await site.HealthProbeAsync(prefix));
+            Assert.NotEqual(0, await site.HealthProbeAsync("/wrong/base"));
             await guest.Redirect($"{prefix}?probe=1", $"{prefix}/?probe=1", 308);
             foreach (var path in new[] { "/login", "/api/v1/roms", "/health", $"{prefix}2/demo" })
             {

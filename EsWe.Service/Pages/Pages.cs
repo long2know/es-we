@@ -14,7 +14,8 @@ internal static partial class Api
         api.MapGet("/page", (HttpContext c) =>
         {
             c.Response.Headers.CacheControl = "private, no-store";
-            return Results.Json(new PageLoader(c).Load());
+            var paths = c.Request.Query["path"];
+            return Results.Json(new PageLoader(c, paths.Count == 1 ? paths[0] : null).Load());
         });
     }
 
@@ -29,31 +30,61 @@ internal static partial class Api
     private static string PagePath(EsWeOptions options, string path) =>
         options.BaseUrl == "/" ? path : options.BaseUrl + path;
 
-    private sealed class PageLoader(HttpContext c)
+    private sealed partial class PageLoader
     {
-        private readonly EsWeOptions options = Options(c);
-        private readonly UserInfo? user = Current(c);
-        private readonly string authMode = EffectiveAuthMode(c);
+        private readonly HttpContext c;
+        private readonly EsWeOptions options;
+        private readonly UserInfo? user;
+        private readonly string authMode;
+        private readonly string target;
+        private readonly string[] route;
+        private readonly bool isHome;
+        private readonly string detected;
+        private readonly string language;
+        private readonly JsonObject preference;
         private readonly Dictionary<string, string> query = new(StringComparer.Ordinal);
-        private string language = "en";
 
-        internal JsonObject Load()
+        internal PageLoader(HttpContext c, string? target)
         {
-            var paths = c.Request.Query["path"];
-            if (paths.Count != 1 || paths[0] is not { } target || !target.StartsWith('/') ||
+            if (target is null || !target.StartsWith('/') ||
                 target.StartsWith("//", StringComparison.Ordinal) || target.Contains('#') || target.Any(char.IsControl))
                 throw new ApiError(400, "Expected a local page path");
+
+            this.c = c;
+            this.target = target;
+            options = Options(c);
+            user = Current(c);
+            authMode = EffectiveAuthMode(c);
 
             // Split before decoding: a mounted filename can contain encoded '/', '?', '#' and '%'.
             var url = target.Split('?', 2);
             var path = url[0].TrimEnd('/');
-            string[] route = path.Length == 0 ? [] : path[1..].Split('/').Select(Uri.UnescapeDataString).ToArray();
+            route = path.Length == 0 ? [] : path[1..].Split('/').Select(Uri.UnescapeDataString).ToArray();
             if (route.Any(part => part is "" or "." or ".." || part.Contains('\\') || part.Any(char.IsControl)))
                 throw new ApiError(400, "Invalid page path");
             if (url.Length == 2)
                 foreach (var pair in new QueryStringEnumerable(url[1]))
                     query.TryAdd(pair.DecodeName().ToString(), pair.DecodeValue().ToString());
 
+            detected = PageTitles.Detect(c.Request);
+            preference = Preference(c);
+            isHome = route is [] || (route is [var locale] && PageTitles.Locale(locale) is not null);
+            language = route switch
+            {
+                ["library" or "demo", ..] => PreferredLanguage(preference, detected),
+                _ when isHome => PageTitles.Locale(route.FirstOrDefault()) ?? "en",
+                _ => detected
+            };
+        }
+
+        internal JsonObject Load()
+        {
+            var data = ReadPage();
+            return data.ContainsKey("redirect") ? data : WithCommon(data);
+        }
+
+        private JsonObject ReadPage()
+        {
             if (route is ["library", ..] && user is null)
             {
                 var login = PublicPath("/login");
@@ -66,17 +97,7 @@ internal static partial class Api
             if (route is ["logout"] or ["login", "oidc" or "google"] or ["login", "oidc", "callback"])
                 return Redirect(PublicPath(target));
 
-            var detected = PageTitles.Detect(c.Request);
-            var preference = Preference(c);
-            var isHome = route is [] || (route is [var locale] && PageTitles.Locale(locale) is not null);
-            language = route switch
-            {
-                ["library" or "demo", ..] => PreferredLanguage(preference, detected),
-                _ when isHome => PageTitles.Locale(route.FirstOrDefault()) ?? "en",
-                _ => detected
-            };
-
-            var data = route switch
+            return route switch
             {
                 ["login"] => Login(),
                 ["library", .. var rest] => Library(rest),
@@ -86,9 +107,10 @@ internal static partial class Api
                 _ when isHome => Home(route.FirstOrDefault(), detected),
                 _ => throw new ApiError(404, "Page not found")
             };
-            if (data.ContainsKey("redirect"))
-                return data;
+        }
 
+        private JsonObject WithCommon(JsonObject data, bool legacy = false)
+        {
             var host = c.Request.Host.Value ?? "";
             data["authMode"] = authMode;
             data["basePath"] = options.BaseUrl;
@@ -102,10 +124,11 @@ internal static partial class Api
             data["isOfficialHost"] = host.Equals("retroassembly.com", StringComparison.OrdinalIgnoreCase) ||
                 host.EndsWith("-retroassembly.arianrhodsandlot.workers.dev", StringComparison.OrdinalIgnoreCase);
             data["language"] = language;
-            data["mountedLibrary"] = options.EnableSharedRomLibrary && user is not null
+            data["mountedLibrary"] = !legacy && options.EnableSharedRomLibrary && user is not null
                 ? c.RequestServices.GetRequiredService<MountedLibrary>().Status() : null;
-            data["preference"] ??= preference;
-            data["runtimeKey"] = "dotnet";
+            data["preference"] ??= legacy && user is null ? null : preference;
+            // The original single-fetch client uses "node" as its non-Worker capability flag.
+            data["runtimeKey"] = legacy ? "node" : "dotnet";
             data["title"] ??= "";
             return data;
         }

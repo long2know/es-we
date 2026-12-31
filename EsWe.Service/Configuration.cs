@@ -54,7 +54,14 @@ public sealed class EsWeOptions
         }
         values[nameof(BaseUrl)] = configuration["BASE_URL"];
         foreach (var entry in configuration.GetSection("EsWe").GetChildren())
+        {
+            // Compose leaves optional OIDC settings empty when a different provider is in use.
+            if (string.IsNullOrEmpty(entry.Value) &&
+                (entry.Key.Equals(nameof(OidcScopes), StringComparison.OrdinalIgnoreCase) ||
+                 entry.Key.Equals(nameof(OidcSessionMaxAge), StringComparison.OrdinalIgnoreCase)))
+                continue;
             values[entry.Key] = entry.Value;
+        }
         foreach (var key in new[] { nameof(MaxRomCount), nameof(MaxRomCount2026) })
         {
             if (values[key] == "")

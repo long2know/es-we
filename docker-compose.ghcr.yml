@@ -1,41 +1,45 @@
 # For an existing installation, copy the stopped service's data folder to ${DOCKER_DATA}/games/es-we/data.
 services:
     es-we:
-      image: ghcr.io/long2know/es-we:latest
-      pull_policy: always
+      image: ${ESWE_PRODUCTION_IMAGE:-ghcr.io/long2know/es-we:latest}
       container_name: es-we
       platform: linux/amd64
-      restart: unless-stopped
-      user: "${PUID:-1000}:${PGID:-1000}"
+      pull_policy: ${ESWE_PULL_POLICY:-always}
       init: true
-      cap_drop: [ALL]
-      security_opt:
-        - no-new-privileges:true
+      restart: unless-stopped
+      stop_grace_period: 30s
+      user: ${ESWE_UID:-1000}:${ESWE_GID:-1000}
       environment:
         ASPNETCORE_ENVIRONMENT: Production
-        ASPNETCORE_HTTP_PORTS: "8000"
-        BASE_URL: "${ESWE_BASE_URL:-/es-we}"
-        EsWe__EnableSharedRomLibrary: "${EsWe__EnableSharedRomLibrary:-true}"
-        EsWe__SharedLibraryOnly: "${EsWe__SharedLibraryOnly:-true}"
-        EsWe__SharedRomDirectory: "${EsWe__SharedRomDirectory:-/app/roms}"
-        EsWe__SharedBiosDirectory: "${EsWe__SharedBiosDirectory:-/app/bios}"
-        EsWe__SharedRomScanInterval: "${EsWe__SharedRomScanInterval:-300}"
-        EsWe__SharedRomMetadataEnabled: "${EsWe__SharedRomMetadataEnabled:-true}"
-        EsWe__DataDirectory: "${EsWe__DataDirectory:-/app/data}"
-        EsWe__StorageDirectory: "${EsWe__StorageDirectory:-/app/data/storage}"
-        EsWe__DatabasePath: "${EsWe__DatabasePath:-}"
-        EsWe__EsdeGamelistsDirectory: "${EsWe__EsdeGamelistsDirectory:-}"
-        EsWe__EsdeMediaDirectory: "${EsWe__EsdeMediaDirectory:-}"
-        EsWe__AuthMode: "${EsWe__AuthMode:-default}"
-        EsWe__AuthentikProxySecret: "${EsWe__AuthentikProxySecret:-}"
-        EsWe__AuthentikRequiredGroup: "${EsWe__AuthentikRequiredGroup:-}"
-        EsWe__AuthentikAdminUid: "${EsWe__AuthentikAdminUid:-}"
-        EsWe__AuthentikLogoutUrl: "${EsWe__AuthentikLogoutUrl:-}"
-        EsWe__LocalProxySecret: "${EsWe__LocalProxySecret:-}"
+        EsWe__BaseUrl: ${ESWE_BASE_URL:-${BASE_URL:-/es-we}}
+        EsWe__EnableSharedRomLibrary: ${ESWE_ENABLE_SHARED_ROM_LIBRARY:-true}
+        EsWe__SharedLibraryOnly: ${ESWE_SHARED_LIBRARY_ONLY:-true}
+        EsWe__SharedRomDirectory: ${ESWE_SHARED_ROM_DIRECTORY:-/app/roms}
+        EsWe__SharedBiosDirectory: ${ESWE_SHARED_BIOS_DIRECTORY:-/app/bios}
+        EsWe__SharedRomScanInterval: ${ESWE_SHARED_ROM_SCAN_INTERVAL:-300}
+        EsWe__SharedRomMetadataEnabled: ${ESWE_SHARED_ROM_METADATA_ENABLED:-true}
+        EsWe__DataDirectory: ${ESWE_DATA_DIRECTORY:-/app/data}
+        EsWe__StorageDirectory: ${ESWE_STORAGE_DIRECTORY:-/app/data/storage}
+        EsWe__DatabasePath: ${ESWE_DATABASE_PATH:-}
+        EsWe__EsdeGamelistsDirectory: ${ESWE_ESDE_GAMELISTS_DIRECTORY:-}
+        EsWe__EsdeMediaDirectory: ${ESWE_ESDE_MEDIA_DIRECTORY:-}
+        EsWe__AuthMode: ${ESWE_AUTH_MODE:-default}
+        EsWe__AuthentikProxySecret: ${ESWE_AUTHENTIK_PROXY_SECRET:-}
+        EsWe__AuthentikRequiredGroup: ${ESWE_AUTHENTIK_REQUIRED_GROUP:-}
+        EsWe__AuthentikAdminUid: ${ESWE_AUTHENTIK_ADMIN_UID:-}
+        EsWe__AuthentikLogoutUrl: ${ESWE_AUTHENTIK_LOGOUT_URL:-}
       ports:
-        - "${ESWE_HOST_PORT:-8911}:8000"
+        - ${ESWE_HOST_PORT:-8911}:3000
       volumes:
         - ${DOCKER_DATA}/games/es-we/data:/app/data
         - ${ESWE_ROM_SOURCE:-/media/emu/Emulation/roms}:/app/roms:ro
         - ${ESWE_BIOS_SOURCE:-/media/emu/Emulation/bios}:/app/bios:ro
         - ${ESWE_EMULATION_SOURCE:-/media/emu/Emulation}:/app/emulation:ro
+      cap_drop: [ALL]
+      security_opt: [no-new-privileges:true]
+      healthcheck:
+        test: ["CMD", "dotnet", "EsWe.Service.dll", "--health-probe"]
+        interval: 10s
+        timeout: 4s
+        start_period: 30s
+        retries: 5
