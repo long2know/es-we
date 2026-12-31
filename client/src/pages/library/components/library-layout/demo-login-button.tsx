@@ -1,0 +1,22 @@
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
+import { ThemePortal } from '#@/pages/components/theme-portal.tsx'
+
+export function DemoLoginButton() {
+  const { t } = useTranslation()
+
+  return (
+    <ThemePortal>
+      <div className='pointer-events-none fixed inset-x-4 bottom-8 flex justify-center lg:bottom-20'>
+        <Link
+          className='motion-duration-3000 motion-preset-oscillate pointer-events-auto flex items-center gap-3 rounded-lg border-2 border-white bg-(--accent-9) px-4 py-2 text-sm font-semibold text-white shadow-xl lg:text-base'
+          reloadDocument
+          to='/login'
+        >
+          <span className='icon-[mdi--user-box] shrink-0' />
+          <span>{t('auth.loginToBuildLibrary')}</span>
+        </Link>
+      </div>
+    </ThemePortal>
+  )
+}

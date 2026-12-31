@@ -1,0 +1,289 @@
+name: Verify
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      image-id: ${{ steps.build.outputs.image-id }}
+      archive-sha: ${{ steps.archive.outputs.archive-sha }}
+      artifact-id: ${{ steps.handoff.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.101'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Build browser client
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Test .NET service
+        run: |
+          dotnet restore EsWe.slnx --locked-mode
+          dotnet test EsWe.slnx -c Release --no-restore
+      - name: Build local production image
+        id: build
+        run: |
+          docker compose --env-file .env.example -f docker-compose.yml config --quiet
+          DOCKER_DATA="$PWD" docker compose --env-file /dev/null -f docker-compose.ghcr.yml config --quiet
+          docker build --platform linux/amd64 --provenance=false --sbom=false \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            --tag es-we:verify .
+          echo "image-id=$(docker image inspect es-we:verify --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+      - name: Install Playwright Chromium
+        working-directory: client
+        run: npx playwright install --with-deps chromium
+
+      - name: Exercise the same image at root and under a nested path
+        shell: bash
+        env:
+          ESWE_IMAGE: es-we:verify
+          EXPECTED_IMAGE_ID: ${{ steps.build.outputs.image-id }}
+          ESWE_HTTP_PORT: '0'
+          EsWe__SharedLibraryOnly: 'false'
+          EsWe__SharedRomScanInterval: '0'
+          EsWe__SharedRomMetadataEnabled: 'false'
+          EsWe__MsleuthHost: ''
+          EsWe__MsleuthFallbackHost: ''
+        run: |
+          set -euo pipefail
+          export COMPOSE_PROJECT_NAME="eswe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          fixture="$PWD/.$COMPOSE_PROJECT_NAME"
+          mkdir "$fixture"
+          export ESWE_DATA_SOURCE="$fixture/data"
+          export ESWE_ROM_SOURCE="$fixture/roms"
+          export ESWE_BIOS_SOURCE="$fixture/bios"
+          export RETROASSEMBLY_EMULATION_SOURCE="$fixture/emulation"
+          export BASE_URL=/
+          export RETROASSEMBLY_RUN_TIME_DATA_DIRECTORY=/app/data/catalog
+          PUID=$(id -u)
+          PGID=$(id -g)
+          export PUID PGID
+          mkdir -p "$fixture"/{data/catalog,roms/nes,bios,emulation/storage/downloaded_media}
+          printf 'synthetic fixture\n' > "$ESWE_ROM_SOURCE/nes/marker.txt"
+
+          files=(-f docker-compose.yml)
+          mounts='{"/app/data":true, "/app/roms":false, "/app/bios":false}'
+          compose() {
+            docker compose --env-file /dev/null "${files[@]}" "$@"
+          }
+
+          cleanup() {
+            if [ "$?" -ne 0 ]; then compose logs --no-color --tail 80 es-we; fi
+            compose down --timeout 10
+          }
+          trap cleanup EXIT
+
+          start() {
+            compose up --no-build --pull never --wait --wait-timeout 90 "$@"
+            container=$(compose ps -q es-we)
+            docker inspect "$container" | jq -e --arg image "$EXPECTED_IMAGE_ID" --argjson mounts "$mounts" '
+              .[0] | .Image == $image and .State.Health.Status == "healthy" and
+              (.Mounts | map(select(.Type == "bind") | {key: .Destination, value: .RW}) | from_entries == $mounts)'
+            docker exec "$container" sh -ec '
+              test "$(id -u)" != 0
+              scratch="${ASPNETCORE_TEMP:-${TMPDIR:-/tmp}}"
+              test -w "$scratch"
+              test -x "$scratch"
+              test -s /app/LICENSE
+              test -s /app/THIRD-PARTY-NOTICES
+              test -s /app/wwwroot/index.html
+              ! command -v node'
+            origin="http://$(compose port es-we 8000)"
+            url="$origin${BASE_URL%/}"
+            curl --fail --silent --show-error --max-time 10 "$url/health" | jq -e '.status == "ok"'
+          }
+
+          password=$(openssl rand -hex 16)
+          account() {
+            curl --fail --silent --show-error --max-time 20 "$url/api/v1/auth/$1" \
+              --data-urlencode username=smoketest --data-urlencode "password=$password" |
+              jq -ec 'select(.user.username == "smoketest" and (.session.token | length > 0)
+                and (.user.id | type == "string" and length > 0)) | {id: .user.id, token: .session.token}'
+          }
+
+          start
+          user=$(account register | jq -er .id)
+          test -s "$ESWE_DATA_SOURCE/catalog/retroassembly.sqlite"
+          compose restart es-we
+          start
+          test "$(account login | jq -er .id)" = "$user"
+
+          files+=(-f docker-compose.esde.yml)
+          mounts=$(jq -c '.["/app/emulation"] = false' <<< "$mounts")
+          BASE_URL=/games/es-we
+          start --force-recreate
+          test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' "$origin/health")" = 404
+          session=$(account login)
+          test "$(jq -er .id <<< "$session")" = "$user"
+
+          # Cross ASP.NET's 64 KiB multipart disk-buffer threshold using the real owner and API.
+          ESWE_SESSION="$session" ESWE_TEST_URL="$url" node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import { randomBytes } from 'node:crypto'
+          import { createPaletteCartridge } from './client/tests/nes.ts'
+
+          const { id, token } = JSON.parse(process.env.ESWE_SESSION)
+          const api = `${process.env.ESWE_TEST_URL}/api/v1`
+          const headers = { Authorization: `Bearer ${token}` }
+          async function upload(path, form) {
+            const response = await fetch(`${api}/${path}`, { method: 'POST', headers, body: form })
+            assert.equal(response.status, 200, `POST ${path}`)
+            return response.json()
+          }
+
+          const game = new FormData()
+          game.set('platform', 'nes')
+          game.set('file', new Blob([createPaletteCartridge()]), 'Smoke.nes')
+          const rom = await upload('roms', game)
+          assert.equal(rom.userId, id)
+
+          const bytes = randomBytes(1024 * 1024 + 17)
+          const save = new FormData()
+          save.set('core', 'fceumm')
+          save.set('rom', rom.id)
+          save.set('type', 'manual')
+          save.set('state', new Blob([bytes]), 'snapshot.state')
+          const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+          save.set('thumbnail', new Blob([png], { type: 'image/png' }), 'screen.png')
+          const state = await upload('states', save)
+          assert.equal(state.userId, id)
+          assert.equal(state.romId, rom.id)
+          const file = `${api}/files/${encodeURIComponent(state.fileId)}`
+          const full = await fetch(file, { headers })
+          assert.equal(full.status, 200)
+          assert.ok(bytes.equals(Buffer.from(await full.arrayBuffer())), 'Large save did not round-trip')
+          const range = await fetch(file, { headers: { ...headers, Range: 'bytes=65520-65551' } })
+          assert.equal(range.status, 206)
+          assert.equal(range.headers.get('content-range'), `bytes 65520-65551/${bytes.length}`)
+          assert.ok(bytes.subarray(65520, 65552).equals(Buffer.from(await range.arrayBuffer())), 'Incorrect save range')
+          JS
+          unset session
+          docker exec "$container" sh -ec '
+            scratch="${ASPNETCORE_TEMP:-${TMPDIR:-/tmp}}"
+            for buffer in "$scratch"/ASPNETCORE_*.tmp; do test ! -e "$buffer"; done'
+
+          # Give each browser run an empty database and no pre-existing accounts.
+          unset RETROASSEMBLY_RUN_TIME_DATA_DIRECTORY
+          for BASE_URL in / /games/es-we; do
+            ESWE_DATA_SOURCE="$fixture/browser-${BASE_URL##*/}"
+            mkdir "$ESWE_DATA_SOURCE"
+            start --force-recreate
+            (cd client && ESWE_TEST_URL="$url" npm run test:e2e)
+          done
+
+      - name: Save the exact accepted image
+        id: archive
+        if: github.repository == 'long2know/es-we' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
+        env:
+          EXPECTED_IMAGE_ID: ${{ steps.build.outputs.image-id }}
+        shell: bash
+        run: |
+          test "$(docker image inspect es-we:verify --format '{{.Id}}')" = "$EXPECTED_IMAGE_ID"
+          docker image save es-we:verify | gzip -1 > es-we.tar.gz
+          echo "archive-sha=$(sha256sum es-we.tar.gz | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Transfer the accepted image
+        id: handoff
+        if: steps.archive.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: es-we-${{ github.sha }}-${{ github.run_attempt }}
+          path: es-we.tar.gz
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    if: github.repository == 'long2know/es-we' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: es-we-ghcr-main
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/long2know/es-we
+      EXPECTED_IMAGE_ID: ${{ needs.verify.outputs.image-id }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact-id }}
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Verify archive, image identity and OCI labels
+        env:
+          ARCHIVE_SHA: ${{ needs.verify.outputs.archive-sha }}
+        shell: bash
+        run: |
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  es-we.tar.gz\n' "$ARCHIVE_SHA" | sha256sum --check -
+          docker image load --input es-we.tar.gz
+          docker image inspect es-we:verify | jq -e --arg id "$EXPECTED_IMAGE_ID" --arg sha "$GITHUB_SHA" '
+            .[0] | .Id == $id and .Os == "linux" and .Architecture == "amd64" and
+            (.Config.Labels |
+              .["org.opencontainers.image.source"] == "https://github.com/long2know/es-we" and
+              .["org.opencontainers.image.revision"] == $sha and
+              .["org.opencontainers.image.licenses"] == "MIT")'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish immutable commit and verify registry digest
+        id: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          immutable="$IMAGE:sha-$GITHUB_SHA"
+          if result=$(docker manifest inspect "$immutable" 2>&1); then
+            echo 'Commit tag already exists; verify it without overwriting it.'
+          elif grep -Eiq 'no such manifest|manifest unknown|manifest_unknown|name unknown|404 Not Found|: not found$' <<< "$result"; then
+            docker image tag es-we:verify "$immutable"
+            docker image push "$immutable"
+          else
+            echo '::error::Could not establish whether the commit tag exists. Not pushing.'
+            exit 1
+          fi
+          digest=$(docker buildx imagetools inspect "$immutable" --format '{{json .Manifest}}' | jq -er .digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker image pull --platform linux/amd64 "$IMAGE@$digest"
+          test "$(docker image inspect "$IMAGE@$digest" --format '{{.Id}}')" = "$EXPECTED_IMAGE_ID"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Verified `%s` at `%s`.\n' "$immutable" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Promote the same digest only while this commit is current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+        shell: bash
+        run: |
+          current=$(gh api repos/long2know/es-we/git/ref/heads/main --jq .object.sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo 'Main has advanced; leaving latest unchanged.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:latest" "$IMAGE@$DIGEST"
+          latest=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Manifest}}' | jq -er .digest)
+          test "$latest" = "$DIGEST"
+          printf 'Promoted `%s:latest` at `%s`.\n' "$IMAGE" "$latest" >> "$GITHUB_STEP_SUMMARY"

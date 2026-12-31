@@ -1,0 +1,9 @@
+services:
+  es-we:
+    volumes:
+      - type: bind
+        source: "${ESWE_EMULATION_SOURCE:-${RETROASSEMBLY_EMULATION_SOURCE:?Set ESWE_EMULATION_SOURCE to the existing Emulation directory}}"
+        target: /app/emulation
+        read_only: true
+        bind:
+          create_host_path: false

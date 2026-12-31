@@ -1,0 +1,269 @@
+import { Button, Dialog, Progress } from '#@/ui/index.ts'
+import { fileOpen } from 'browser-fs-access'
+import confetti from 'canvas-confetti'
+import { clsx } from 'clsx'
+import { isPlainObject } from 'es-toolkit'
+import { isMatch } from 'es-toolkit/compat'
+import { DateTime } from 'luxon'
+import { useDeferredValue, useState } from 'react'
+import { useDropzone } from 'react-dropzone'
+import { useTranslation } from 'react-i18next'
+import { useSWRConfig } from 'swr'
+import useSWRMutation from 'swr/mutation'
+import { client, parseResponse } from '#@/api/client.ts'
+import { platformMap, type PlatformName } from '#@/constants/platform.ts'
+import { useGlobalLoaderData } from '#@/pages/hooks/use-global-loader-data.ts'
+import { useRouter } from '../../hooks/use-router.ts'
+import { getROMMd5 } from '../../utils/file.ts'
+import { UploadInstruction } from './upload-instruction.tsx'
+
+export function UploadDialog({ platform, toggleOpen }: Readonly<{ platform: PlatformName; toggleOpen: () => void }>) {
+  const { t } = useTranslation()
+  const { currentUser, env, isOfficialHost } = useGlobalLoaderData()
+  const { mutate } = useSWRConfig()
+  const maxFiles = Math.trunc(Number(env.RETROASSEMBLY_RUN_TIME_MAX_UPLOAD_AT_ONCE)) || 1000
+  const cutoffDate = DateTime.fromISO('2026-01-01')
+  let maxRomCount = Math.trunc(Number(env.RETROASSEMBLY_RUN_TIME_MAX_ROM_COUNT)) || Infinity
+  if (currentUser && 'created_at' in currentUser && typeof currentUser.created_at === 'string') {
+    const createdAt = DateTime.fromISO(currentUser.created_at)
+    if (createdAt.isValid && createdAt >= cutoffDate) {
+      maxRomCount = Math.trunc(Number(env.RETROASSEMBLY_RUN_TIME_MAX_ROM_COUNT_2026)) || maxRomCount
+    }
+  }
+
+  const { reload } = useRouter()
+  const { getRootProps, isDragActive } = useDropzone({ onDrop })
+
+  const [files, setFiles] = useState<File[]>([])
+  const [status, setStatus] = useState<'done' | 'initial' | 'loading'>('initial')
+  const [uploadedFiles, setUploadedFiles] = useState<Record<'failure' | 'loading' | 'success', File[]>>({
+    failure: [],
+    loading: [],
+    success: [],
+  })
+  const [progress, setProgress] = useState(0)
+  const deferedProgress = useDeferredValue(progress)
+
+  async function uploadFile(file: File) {
+    const md5 = await getROMMd5(file, platform)
+    await parseResponse(client.roms.$post({ form: { file, ...(md5 ? { md5 } : {}), platform } }))
+  }
+
+  const { trigger } = useSWRMutation(
+    '/api/v1/roms',
+    async (_url: string, { arg: files }: { arg: File[] }) => {
+      let showConfetti = false
+      setStatus('loading')
+
+      const errors: unknown[] = []
+      const successFiles: File[] = []
+      const failureFiles: File[] = []
+
+      for (const file of files) {
+        setUploadedFiles({ failure: failureFiles, loading: [file], success: successFiles })
+        setProgress(((successFiles.length + failureFiles.length) / files.length) * 100)
+
+        try {
+          await uploadFile(file)
+          successFiles.push(file)
+          showConfetti = true
+        } catch (error) {
+          failureFiles.push(file)
+          errors.push(error)
+        }
+
+        setUploadedFiles({ failure: failureFiles, loading: [], success: successFiles })
+        setProgress(((successFiles.length + failureFiles.length) / files.length) * 100)
+      }
+
+      if (failureFiles.length === 0) {
+        toggleOpen()
+        await reload()
+        await mutate((key) => isPlainObject(key) && isMatch(key, { endpoint: 'roms/search' }), false)
+      } else {
+        setStatus('done')
+        throw errors
+      }
+      if (showConfetti) {
+        await confetti({ disableForReducedMotion: true, particleCount: 150, spread: 180 })
+      }
+    },
+    {
+      onError(error) {
+        if (Array.isArray(error)) {
+          alert(error.map((e) => ('message' in e ? e.message : String(e))).join('\n'))
+        } else if ('message' in error) {
+          alert(error.message)
+        }
+      },
+    },
+  )
+
+  function validateFiles(files: File[]) {
+    let message = ''
+    if (files.length > maxFiles) {
+      message = t('upload.maxFilesLimit', { maxFiles })
+    } else if (files.some((file) => !platformMap[platform].fileExtensions.some((ext) => file.name.endsWith(ext)))) {
+      message = `${t('upload.supportedExtensions')}\n${platformMap[platform].fileExtensions.join(', ')}`
+    }
+    return message
+  }
+
+  async function handleClickSelect() {
+    const files = await fileOpen({ extensions: platformMap[platform].fileExtensions, multiple: true })
+    const message = validateFiles(files)
+    if (message) {
+      alert(message)
+      return
+    }
+    setFiles(files)
+    await trigger(files)
+  }
+
+  async function onDrop(files: File[]) {
+    if (files.length > maxFiles) {
+      alert(t('upload.maxFilesLimit', { maxFiles }))
+      return
+    }
+    const message = validateFiles(files)
+    if (message) {
+      alert(message)
+      return
+    }
+    setFiles(files)
+    await trigger(files)
+  }
+
+  function prevendDefaultWhenUploading(event: Event) {
+    if (files.length > 0) {
+      event.preventDefault()
+    }
+  }
+
+  async function handleClickDone() {
+    toggleOpen()
+    await reload()
+    await mutate((key) => isPlainObject(key) && isMatch(key, { endpoint: 'roms/search' }), false)
+  }
+
+  return (
+    <Dialog.Content
+      aria-describedby={undefined}
+      onEscapeKeyDown={prevendDefaultWhenUploading}
+      onPointerDownOutside={prevendDefaultWhenUploading}
+    >
+      <Dialog.Title>
+        {
+          {
+            done: t('upload.romsUploaded'),
+            initial: t('game.selectRoms'),
+            loading: t('upload.uploadingRoms'),
+          }[status]
+        }
+      </Dialog.Title>
+
+      {
+        {
+          initial: (
+            <>
+              <UploadInstruction maxFiles={maxFiles} maxRomCount={maxRomCount} platform={platform} />
+
+              <div
+                {...getRootProps()}
+                className={clsx(
+                  'mt-4 flex h-48 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-(--accent-9) outline-none',
+                  { 'bg-(--accent-3)': isDragActive },
+                )}
+              >
+                {isDragActive ? (
+                  <span className='text-sm text-(--accent-9)'>{t('upload.dropFilesHere')}</span>
+                ) : (
+                  <>
+                    <span className='text-sm text-(--accent-9)'>{t('upload.dragFilesHereOr')}</span>
+                    <Button onClick={handleClickSelect} size='2'>
+                      <span className='icon-[mdi--folder-open]' />
+                      {t('upload.selectFiles')}
+                    </Button>
+                  </>
+                )}
+              </div>
+
+              {isOfficialHost ? (
+                <div className='mt-4 flex flex-col gap-1 text-xs text-(--accent-9)'>
+                  <p>{t('upload.legalDisclaimer')}</p>
+                  <p>
+                    {t('home.dumpingRomsLinks')}{' '}
+                    <a className='underline' href='https://dumping.guide/' rel='noreferrer noopener' target='_blank'>
+                      dumping.guide
+                    </a>
+                    ,{' '}
+                    <a
+                      className='underline'
+                      href='https://emulation.gametechwiki.com/index.php/Ripping_games'
+                      rel='noreferrer noopener'
+                      target='_blank'
+                    >
+                      Ripping games - Emulation General Wiki
+                    </a>
+                    .
+                  </p>
+                </div>
+              ) : null}
+
+              <div className='mt-4 flex justify-end'>
+                <Dialog.Close>
+                  <Button variant='soft'>
+                    <span className='icon-[mdi--close]' />
+                    {t('common.cancel')}
+                  </Button>
+                </Dialog.Close>
+              </div>
+            </>
+          ),
+
+          loading: (
+            <div className='my-4'>
+              <Progress
+                className='[&>.fui-ProgressBar-bar]:duration-3000!'
+                max={100}
+                size='3'
+                value={deferedProgress}
+              />
+              <div className='mt-4 flex items-center gap-2 text-sm text-(--gray-11)'>
+                <span className='icon-[svg-spinners--180-ring] text-zinc' />
+                {uploadedFiles.success.length + uploadedFiles.failure.length + uploadedFiles.loading.length}/
+                {files.length},
+                {uploadedFiles.failure.length > 0 ? (
+                  <span>
+                    {uploadedFiles.failure.length} {t('common.failed')}.
+                  </span>
+                ) : null}
+                <span>{t('common.doNotTurnOffDevice')}</span>
+              </div>
+            </div>
+          ),
+
+          done: (
+            <div>
+              <div className='py-10 text-center'>
+                {t('upload.uploadSuccessMessage', {
+                  successCount: uploadedFiles.success.length,
+                  totalCount: files.length,
+                })}
+              </div>
+
+              <div className='mt-4 flex justify-end'>
+                <Dialog.Close>
+                  <Button onClick={handleClickDone} variant='soft'>
+                    <span className='icon-[mdi--check]' />
+                    {t('common.done')}
+                  </Button>
+                </Dialog.Close>
+              </div>
+            </div>
+          ),
+        }[status]
+      }
+    </Dialog.Content>
+  )
+}

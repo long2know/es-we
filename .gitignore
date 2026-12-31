@@ -1,0 +1,41 @@
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.user
+*.suo
+.vs/
+.idea/
+.vscode/
+.DS_Store
+*.pfx
+*.pem
+*.key
+
+# Application data and local bind sources
+/data/
+/roms/
+/bios/
+/emulation/
+/EsWe.Service/data/storage/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+
+# .NET, npm, Vite and browser test output
+[Bb]in/
+[Oo]bj/
+TestResults/
+node_modules/
+node-compile-cache/
+playwright-transform-cache-*/
+dist/
+.vite/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/

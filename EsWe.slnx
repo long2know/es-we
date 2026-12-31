@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="EsWe.Service/EsWe.Service.csproj" />
+  <Project Path="EsWe.Tests/EsWe.Tests.csproj" />
+</Solution>

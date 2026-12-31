@@ -1,0 +1,102 @@
+services:
+  es-we:
+    image: "${ESWE_IMAGE:-es-we:local}"
+    build: .
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${ESWE_HTTP_BIND:-${RETROASSEMBLY_HTTP_BIND:-127.0.0.1}}:${ESWE_HTTP_PORT:-${RETROASSEMBLY_HTTP_PORT:-8000}}:8000"
+    environment:
+      EsWe__DataDirectory: "${EsWe__DataDirectory:-${RETROASSEMBLY_RUN_TIME_DATA_DIRECTORY:-/app/data}}"
+      EsWe__StorageDirectory: "${EsWe__StorageDirectory:-${RETROASSEMBLY_RUN_TIME_STORAGE_DIRECTORY:-}}"
+      EsWe__DatabasePath: "${EsWe__DatabasePath:-${RETROASSEMBLY_RUN_TIME_DATABASE_PATH:-}}"
+      EsWe__EnableSharedRomLibrary: "${EsWe__EnableSharedRomLibrary:-${RETROASSEMBLY_RUN_TIME_ENABLE_SHARED_ROM_LIBRARY:-true}}"
+      EsWe__SharedLibraryOnly: "${EsWe__SharedLibraryOnly:-${RETROASSEMBLY_RUN_TIME_SHARED_LIBRARY_ONLY:-true}}"
+      EsWe__SharedRomDirectory: "${EsWe__SharedRomDirectory:-${RETROASSEMBLY_RUN_TIME_SHARED_ROM_DIRECTORY:-/app/roms}}"
+      EsWe__SharedBiosDirectory: "${EsWe__SharedBiosDirectory:-${RETROASSEMBLY_RUN_TIME_SHARED_BIOS_DIRECTORY:-/app/bios}}"
+      EsWe__SharedRomScanInterval: "${EsWe__SharedRomScanInterval:-${RETROASSEMBLY_RUN_TIME_SHARED_ROM_SCAN_INTERVAL:-300}}"
+      EsWe__SharedRomMetadataEnabled: "${EsWe__SharedRomMetadataEnabled:-${RETROASSEMBLY_RUN_TIME_SHARED_ROM_METADATA_ENABLED:-true}}"
+      EsWe__EsdeGamelistsDirectory: "${EsWe__EsdeGamelistsDirectory:-${RETROASSEMBLY_RUN_TIME_ESDE_GAMELISTS_DIRECTORY:-}}"
+      EsWe__EsdeMediaDirectory: "${EsWe__EsdeMediaDirectory:-${RETROASSEMBLY_RUN_TIME_ESDE_MEDIA_DIRECTORY:-}}"
+      EsWe__BaseUrl: "${EsWe__BaseUrl:-${BASE_URL:-/}}"
+      BASE_URL: "${EsWe__BaseUrl:-${BASE_URL:-/}}"
+
+      # Unset keys are omitted. Let the service resolve aliases and defaults;
+      # explicit OIDC settings (even default scopes) conflict with forward auth.
+      EsWe__AuthMode:
+      EsWe__AuthentikAdminUid:
+      EsWe__AuthentikLogoutUrl:
+      EsWe__AuthentikProxySecret:
+      EsWe__AuthentikRequiredGroup:
+      EsWe__LocalProxySecret:
+      EsWe__OidcClientId:
+      EsWe__OidcClientSecret:
+      EsWe__OidcIssuer:
+      EsWe__OidcRedirectUri:
+      EsWe__OidcRequiredRole:
+      EsWe__OidcScopes:
+      EsWe__OidcSessionMaxAge:
+      EsWe__SupabaseAnonKey:
+      EsWe__SupabaseUrl:
+      EsWe__SuperviserUserIds:
+      RETROASSEMBLY_RUN_TIME_AUTH_MODE:
+      RETROASSEMBLY_RUN_TIME_AUTHENTIK_ADMIN_UID:
+      RETROASSEMBLY_RUN_TIME_AUTHENTIK_LOGOUT_URL:
+      RETROASSEMBLY_RUN_TIME_AUTHENTIK_PROXY_SECRET:
+      RETROASSEMBLY_RUN_TIME_AUTHENTIK_REQUIRED_GROUP:
+      RETROASSEMBLY_RUN_TIME_LOCAL_PROXY_SECRET:
+      RETROASSEMBLY_RUN_TIME_OIDC_CLIENT_ID:
+      RETROASSEMBLY_RUN_TIME_OIDC_CLIENT_SECRET:
+      RETROASSEMBLY_RUN_TIME_OIDC_ISSUER:
+      RETROASSEMBLY_RUN_TIME_OIDC_REDIRECT_URI:
+      RETROASSEMBLY_RUN_TIME_OIDC_REQUIRED_ROLE:
+      RETROASSEMBLY_RUN_TIME_OIDC_SCOPES:
+      RETROASSEMBLY_RUN_TIME_OIDC_SESSION_MAX_AGE:
+      RETROASSEMBLY_RUN_TIME_SUPABASE_ANON_KEY:
+      RETROASSEMBLY_RUN_TIME_SUPABASE_URL:
+      RETROASSEMBLY_RUN_TIME_SUPERVISER_USER_IDS:
+
+      EsWe__AllowCrawler:
+      EsWe__SkipHome:
+      EsWe__SkipHomeIfLoggedIn:
+      EsWe__MaxAutoStatesPerRom:
+      EsWe__MaxUploadAtOnce:
+      EsWe__MaxRomCount:
+      EsWe__MaxRomCount2026:
+      EsWe__MsleuthHost:
+      EsWe__MsleuthFallbackHost:
+      EsWe__StorageHost:
+      RETROASSEMBLY_RUN_TIME_ALLOW_CRAWLER:
+      RETROASSEMBLY_RUN_TIME_SKIP_HOME:
+      RETROASSEMBLY_RUN_TIME_SKIP_HOME_IF_LOGGED_IN:
+      RETROASSEMBLY_RUN_TIME_MAX_AUTO_STATES_PER_ROM:
+      RETROASSEMBLY_RUN_TIME_MAX_UPLOAD_AT_ONCE:
+      RETROASSEMBLY_RUN_TIME_MAX_ROM_COUNT:
+      RETROASSEMBLY_RUN_TIME_MAX_ROM_COUNT_2026:
+      RETROASSEMBLY_RUN_TIME_MSLEUTH_HOST:
+      RETROASSEMBLY_RUN_TIME_MSLEUTH_FALLBACK_HOST:
+      RETROASSEMBLY_RUN_TIME_STORAGE_HOST:
+    # Optional fourth bind: set ESWE_EMULATION_SOURCE and run docker compose -f docker-compose.yml -f docker-compose.esde.yml up --build -d
+    volumes:
+      - type: bind
+        source: "${ESWE_DATA_SOURCE:-./data}"
+        target: /app/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ESWE_ROM_SOURCE:-${RETROASSEMBLY_ROM_SOURCE:-./roms}}"
+        target: /app/roms
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ESWE_BIOS_SOURCE:-${RETROASSEMBLY_BIOS_SOURCE:-./bios}}"
+        target: /app/bios
+        read_only: true
+        bind:
+          create_host_path: false

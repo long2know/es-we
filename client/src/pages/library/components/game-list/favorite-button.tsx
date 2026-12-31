@@ -1,0 +1,35 @@
+import { Button } from '#@/ui/index.ts'
+import { clsx } from 'clsx'
+import { useTranslation } from 'react-i18next'
+import { NavLink } from 'react-router'
+
+interface FavoriteButtonProps {
+  isViewingFavorites: boolean
+  getToggleLink: () => string
+}
+
+export function FavoriteButton({ isViewingFavorites, getToggleLink }: FavoriteButtonProps) {
+  const { t } = useTranslation()
+
+  return (
+    <Button asChild variant={isViewingFavorites ? 'solid' : 'soft'}>
+      <NavLink end to={getToggleLink()} className='group'>
+        {({ isPending }) => (
+          <>
+            {isPending ? (
+              <span className='icon-[svg-spinners--180-ring] animate-spin' />
+            ) : (
+              <span
+                className={clsx({
+                  'icon-[mdi--heart-outline]': !isViewingFavorites,
+                  'icon-[mdi--heart]': isViewingFavorites,
+                })}
+              />
+            )}
+            {t('nav.favorites')}
+          </>
+        )}
+      </NavLink>
+    </Button>
+  )
+}

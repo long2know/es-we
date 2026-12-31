@@ -1,0 +1,183 @@
+using System.Text.Json.Nodes;
+using Dapper;
+
+namespace EsWe.Service;
+
+internal sealed partial class MountedLibrary
+{
+    private sealed record ScanItem(string Platform, JsonObject Source, long Size)
+    {
+        internal string Relative => Source["path"]!.GetValue<string>();
+        internal string Revision => Source["revision"]!.GetValue<string>();
+        internal string FileName => Relative[(Relative.IndexOf('/') + 1)..];
+    }
+
+    private sealed record ScanSnapshot
+    {
+        internal BiosIndex Bios { get; init; } = new();
+        internal EsdeIndex? Esde { get; init; }
+        internal Dictionary<string, bool> FloppyZips { get; init; } = [];
+        internal string[] Warnings { get; init; } = [];
+        internal bool Running { get; init; }
+        internal string? Error { get; init; }
+        internal string? Started { get; init; }
+        internal string? Finished { get; init; }
+        internal string? Success { get; init; }
+    }
+
+    private volatile ScanSnapshot _snapshot = new();
+
+    private static JsonObject NewSource(string relative, string revision, string metadata) => new()
+    {
+        ["artwork"] = metadata,
+        ["available"] = true,
+        ["metadata"] = metadata,
+        ["path"] = relative,
+        ["revision"] = revision
+    };
+
+    private static Dictionary<string, ScanItem> DiscoverRoms(MountedRoot root, string metadata, CancellationToken ct)
+    {
+        var discovered = new Dictionary<string, ScanItem>(StringComparer.Ordinal);
+        foreach (var relative in root.Walk(true, ct))
+        {
+            var platform = ResolvePlatform(relative[..relative.IndexOf('/')])!;
+            var ext = Extension(relative);
+            if (!GetFormat(platform, ext, out var reason)) continue;
+            using var stream = root.Open(relative);
+            var stat = MountedFs.Stat(stream);
+            var source = NewSource(relative, stat.Revision, metadata);
+            if (platform == "psx" && ext.Equals(".pbp", StringComparison.OrdinalIgnoreCase))
+            {
+                reason = MountedPbp.Inspect(stream, stat.Size, source);
+                if (MountedFs.Stat(stream) != stat)
+                    throw new IOException("Mounted PlayStation PBP changed during scan; retry the scan");
+            }
+            if (reason != null) source["unsupportedReason"] = reason;
+            discovered.Add(FileId("roms", relative), new ScanItem(platform, source, stat.Size));
+        }
+        return discovered;
+    }
+
+    private void PerformScan(MountedSources roots, CancellationToken ct)
+    {
+        var started = ScanTime();
+        _snapshot = _snapshot with { Started = started, Running = true, Error = null };
+        try
+        {
+            var discovered = DiscoverRoms(roots.Roms, AutomaticMetadataEnabled ? "pending" : "disabled", ct);
+            var zips = InspectPlaylists(roots.Roms, discovered, _snapshot.FloppyZips, ct);
+            var esde = new EsdeIndex(Options);
+            esde.Scan(discovered.Select(pair => (pair.Key, pair.Value.Platform, pair.Value.Source)));
+            foreach (var item in discovered.Values)
+            {
+                if (esde.Lookup(item.Relative) is { } local) item.Source["esde"] = local;
+            }
+            var warnings = new List<string>(esde.Warnings);
+            var bios = DiscoverBios(roots.Bios, warnings, ct);
+            var next = new ScanSnapshot
+            {
+                Bios = bios,
+                Esde = esde,
+                FloppyZips = zips,
+                Started = started,
+                Warnings = warnings.Take(100).ToArray()
+            };
+            Reconcile(roots, discovered, ct);
+            var finished = ScanTime();
+            _snapshot = next with { Success = finished, Finished = finished };
+        }
+        catch (Exception error)
+        {
+            _snapshot = _snapshot with { Running = false, Error = error.Message, Finished = ScanTime() };
+            throw;
+        }
+    }
+
+    private static readonly string[] ScannedFields =
+        ["available", "esde", "groupedBy", "pbpEndPatch", "playlist", "playlistIssue", "revision", "unsupportedReason"];
+
+    private const string ResetAutomaticMetadata = """
+        game_boxart_file_ids = NULL, game_description = NULL, game_developer = NULL, game_genres = NULL,
+        game_name = NULL, game_players = NULL, game_publisher = NULL, game_rating = NULL,
+        game_release_date = NULL, game_release_year = NULL, game_thumbnail_file_ids = NULL,
+        launchbox_game_id = NULL, libretro_game_id = NULL, raw_game_metadata = NULL,
+        """;
+
+    private static JsonObject ReadSource(RomRow rom) =>
+        JsonNode.Parse(rom.MountedSource!) as JsonObject ?? throw new InvalidDataException("Invalid mounted source record");
+
+    private void Reconcile(MountedSources roots, Dictionary<string, ScanItem> discovered, CancellationToken ct)
+    {
+        roots.Roms.AssertAvailable();
+        roots.Bios?.AssertAvailable();
+        using var connection = Db.Open();
+        using var transaction = connection.BeginTransaction();
+        var existing = connection.Query<RomRow>("""
+            SELECT id, file_id, platform, mounted_source FROM roms
+            WHERE user_id IS NULL AND mounted_source IS NOT NULL
+            """, transaction: transaction).ToDictionary(rom => rom.FileId);
+        var now = Api.Now();
+        foreach (var (fileId, item) in discovered)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!existing.Remove(fileId, out var rom))
+            {
+                connection.Execute("""
+                    INSERT INTO roms (id, created_at, updated_at, file_id, file_name, mounted_source, platform, user_id)
+                    VALUES (@Id, @Now, @Now, @FileId, @FileName, @Source, @Platform, NULL)
+                    ON CONFLICT(file_id) WHERE user_id IS NULL DO NOTHING
+                    """, new
+                {
+                    Id = Api.Id(),
+                    Now = now,
+                    FileId = fileId,
+                    item.FileName,
+                    Source = item.Source.ToJsonString(),
+                    item.Platform
+                }, transaction);
+                continue;
+            }
+            var previous = ReadSource(rom);
+            if (rom.Platform == item.Platform && ScannedFields.All(key => JsonNode.DeepEquals(previous[key], item.Source[key])))
+                continue;
+            var replaced = previous["revision"]?.GetValue<string>() != item.Revision;
+            var reset = replaced && previous["metadata"]?.GetValue<string>() != "manual";
+            if (!reset)
+            {
+                var stale = previous["unsupportedReason"] != null && item.Source["unsupportedReason"] == null &&
+                    item.Source["playlist"] == null && previous["identification"]?["mode"]?.GetValue<string>() == "name-only" &&
+                    !(item.Platform == "psx" && item.Relative.EndsWith(".pbp", StringComparison.OrdinalIgnoreCase));
+                if (replaced || stale) previous.Remove("identification");
+                foreach (var key in ScannedFields)
+                {
+                    if (item.Source[key] is { } value) previous[key] = value.DeepClone();
+                    else previous.Remove(key);
+                }
+            }
+            connection.Execute($"""
+                UPDATE roms SET {(reset ? ResetAutomaticMetadata : "")}
+                    mounted_source = @Source, platform = @Platform, updated_at = max(updated_at + 1, @Now)
+                WHERE id = @Id
+                """, new { rom.Id, Source = (reset ? item.Source : previous).ToJsonString(), item.Platform, Now = now }, transaction);
+        }
+
+        foreach (var rom in existing.Values)
+        {
+            ct.ThrowIfCancellationRequested();
+            var source = ReadSource(rom);
+            if (source["available"]?.GetValue<bool>() != true) continue;
+            source["available"] = false;
+            source.Remove("esde");
+            connection.Execute("""
+                UPDATE roms SET mounted_source = @Source, updated_at = max(updated_at + 1, @Now) WHERE id = @Id
+                """, new { rom.Id, Source = source.ToJsonString(), Now = now }, transaction);
+        }
+        // Do not publish even a partial reconciliation if a mount disappeared
+        // while the database writer was busy or the host is shutting down.
+        ct.ThrowIfCancellationRequested();
+        roots.Roms.AssertAvailable();
+        roots.Bios?.AssertAvailable();
+        transaction.Commit();
+    }
+}

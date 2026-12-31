@@ -1,0 +1,98 @@
+@import './fonts.css';
+
+body {
+  --brand: #0f6cbd;
+  --saturate: 100%;
+  --font-mono:
+    'Ubuntu Sans Mono Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    'Courier New', monospace;
+  --font-serif: 'Roboto Slab Variable', ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
+  --global-font-family: 'Inter Variable', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --primary: hsl(from var(--brand) h calc(s * (var(--saturate) / 100)) l / alpha);
+
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-font-smoothing: antialiased;
+  font-family: var(--global-font-family);
+  text-autospace: normal;
+}
+
+.saturate {
+  filter: saturate(var(--saturate, 100%));
+}
+
+img,
+.img-saturate {
+  filter: saturate(var(--img-saturate, 100%));
+}
+
+.font-\[Roboto_Slab_Variable\] {
+  font-family: 'Roboto Slab Variable', Georgia, serif;
+}
+
+button {
+  cursor: pointer;
+}
+
+button[disabled] {
+  cursor: default;
+}
+
+#root > .fui-FluentProvider {
+  min-height: 100dvh;
+}
+
+:where(a, button):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.hero-bg {
+  background-size: 10px 10px;
+  animation: move 1s linear infinite;
+  opacity: 0.1;
+}
+
+.light,
+.light-theme {
+  .hero-bg {
+    background-image: linear-gradient(#666 1px, transparent 1px), linear-gradient(to right, #666 1px, #fff 1px);
+  }
+}
+
+.dark,
+.dark-theme {
+  .hero-bg {
+    background-image: linear-gradient(#ddd 1px, transparent 1px), linear-gradient(to right, #ddd 1px, #fff 1px);
+  }
+}
+
+a.pending:focus {
+  cursor: default;
+}
+
+@keyframes move {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 10px;
+  }
+}
+
+@keyframes rewind-demo-background-move {
+  from {
+    background-position: right -50% center;
+  }
+  to {
+    background-position: right 50% center;
+  }
+}
+
+@keyframes marquee-left {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-100% - var(--gap)));
+  }
+}
