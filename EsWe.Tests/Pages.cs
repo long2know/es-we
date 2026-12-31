@@ -1,7 +1,84 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Service = EsWe.Service;
+
 namespace EsWe.Tests;
 
 public sealed class Pages
 {
+    private sealed class StartupGate(CancellationToken started) : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => started;
+        public CancellationToken ApplicationStopping => default;
+        public CancellationToken ApplicationStopped => default;
+        public void StopApplication() => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData("/api/v1/page")]
+    [InlineData("/library/roms.data")]
+    public async Task JsonPageKeepsRunningStatusWhenScanFinishesDuringPageLoad(string path)
+    {
+        await using var site = new TestSite(mounted: true);
+        site.Source("roms/nes/New.nes", Cartridge());
+        var options = new Service.EsWeOptions
+        {
+            DataDirectory = site.Data,
+            DatabasePath = site.Database,
+            StorageDirectory = site.Storage,
+            EnableSharedRomLibrary = true,
+            SharedRomDirectory = site.Settings["SHARED_ROM_DIRECTORY"],
+            SharedRomMetadataEnabled = false,
+            SharedRomScanInterval = 0
+        };
+        var db = new Service.LibraryDb(options);
+        using var started = new CancellationTokenSource();
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = site.Data });
+        builder.Services.AddSingleton(options);
+        builder.Services.AddHttpClient();
+        builder.Services.AddSingleton(sp =>
+            ActivatorUtilities.CreateInstance<Service.MountedLibrary>(sp, db, new StartupGate(started.Token)));
+        builder.Services.AddSingleton(sp =>
+        {
+            // Finish the queued scan exactly when the page opens its first preference connection.
+            var mounted = sp.GetRequiredService<Service.MountedLibrary>();
+            started.Cancel();
+            Assert.True(SpinWait.SpinUntil(() => !mounted.Status()["running"]!.GetValue<bool>(), TimeSpan.FromSeconds(5)));
+            return db;
+        });
+        await using var app = builder.Build();
+        Service.Api.MapPages(app.MapGroup("/api/v1"));
+        Service.Api.MapRouteData(app);
+        var endpoint = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>().Single(item => item.RoutePattern.RawText == path);
+        var context = new DefaultHttpContext { RequestServices = app.Services };
+        context.Items[typeof(Service.UserInfo)] = new Service.UserInfo("owner", "Player", 0);
+        context.Request.Method = "GET";
+        context.Request.Path = path;
+        context.Request.QueryString = new QueryString("?path=/library/roms");
+        context.Request.Headers.Accept = "application/json";
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+        var library = app.Services.GetRequiredService<Service.MountedLibrary>();
+        await library.StartAsync(CancellationToken.None);
+        try
+        {
+            await endpoint.RequestDelegate!(context);
+            var page = JsonElement.Parse(body.ToArray());
+            Assert.Equal("New.nes", page.GetProperty("roms").Single().Text("fileName"));
+            Assert.True(page.GetProperty("mountedLibrary").GetProperty("running").GetBoolean());
+        }
+        finally
+        {
+            await library.StopAsync(CancellationToken.None);
+            using var connection = db.Open();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
+        }
+    }
+
     [Theory]
     [InlineData("GET", "")]
     [InlineData("HEAD", "")]
@@ -45,7 +122,7 @@ public sealed class Pages
     {
         await using var site = new TestSite(mounted: true) { Prefix = "/games/retro" };
         site.Source("roms/nes/Nested/Game.nes", Cartridge());
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var http = site.Client();
         var id = (await http.Get("roms")).Rom("Nested/Game.nes").Text("id");
         var state = await http.Api("POST", "states", State(id));

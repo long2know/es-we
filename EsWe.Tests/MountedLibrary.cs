@@ -26,6 +26,97 @@ public sealed class MountedLibrary
             new { name = "Pulse" });
     }
 
+    private static async Task<JsonElement> SeedIndexAsync(TestSite site)
+    {
+        site.Source("roms/nes/Existing.nes", Cartridge());
+        await site.StartIndexedAsync();
+        using var owner = site.Client();
+        var original = (await owner.Get("roms")).GetProperty("roms").Single();
+        await site.StopAsync();
+        site.Source("roms/nes/New.nes", [2]);
+        return original;
+    }
+
+    [Fact]
+    public async Task KestrelServesLoginAndExistingIndexWhileInitialScanIsBlockedEvenWithIntervalZero()
+    {
+        await using var site = new TestSite(mounted: true);
+        var original = await SeedIndexAsync(site);
+        site.Source("bios/Odyssey2/O2ROM.BIN", [3]);
+        var before = site.SourceSnapshot();
+        site.Settings["SHARED_ROM_SCAN_INTERVAL"] = "3600";
+        // A fresh session avoids renewal writes while the fixture holds SQLite's writer lock.
+        site.Sql("""
+            UPDATE sessions SET last_activity_at=unixepoch('now')*1000, expires_at=unixepoch('now','+2 days')*1000
+            WHERE user_id='owner';
+            UPDATE mounted_library_settings SET automatic_metadata=1 WHERE id=1;
+            """);
+        using var db = site.CreateConnection();
+        db.Open();
+        using var barrier = db.BeginTransaction(deferred: false);
+        await site.StartAsync();
+        var running = await site.WaitForInitialScanAsync(running: true);
+        running.GetProperty("settings").Is(new { automaticMetadata = true, scanIntervalSeconds = 0 });
+        Assert.False(running.GetProperty("automaticMetadataEnabled").GetBoolean());
+        Assert.False(running.TryGetProperty("lastScanFinishedAt", out _));
+        Assert.Equal(1, running.GetProperty("indexed").GetInt32());
+
+        using var guest = site.Client(null);
+        using var health = await guest.Request("GET", "health");
+        JsonElement.Parse(await health.Content.ReadAsByteArrayAsync()).Is(new { status = "ok" });
+        using var login = await guest.Request("GET", "login");
+        Assert.Equal("text/html", login.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("id=\"root\"", await login.Content.ReadAsStringAsync());
+        var form = await guest.Page("/login");
+        Assert.Equal("login", form.Text("formType"));
+        form.GetProperty("mountedLibrary").Is(null);
+
+        using var owner = site.Client();
+        (await owner.Get("users/current")).Is(new { id = "owner", username = "Player", libraryMode = 0 });
+        var page = await owner.Page("/library/roms");
+        page.GetProperty("roms").Single().Is(original);
+        Assert.True(page.GetProperty("mountedLibrary").GetProperty("running").GetBoolean());
+        await owner.Bytes(FileUrl(original.Text("fileId")), Cartridge());
+
+        barrier.Rollback();
+        var complete = await site.WaitForInitialScanAsync();
+        Assert.Equal(running.Timestamp("lastScanStartedAt"), complete.Timestamp("lastScanStartedAt"));
+        Assert.Equal(complete.Timestamp("lastScanFinishedAt"), complete.Timestamp("lastSuccessfulScanAt"));
+        Assert.Equal(2, complete.GetProperty("indexed").GetInt32());
+        Assert.Equal(1, complete.GetProperty("biosCount").GetInt32());
+        var games = await owner.Get("roms");
+        games.Rom("Existing.nes").Is(original);
+        Assert.Equal("disabled", games.Rom("New.nes").GetProperty("mountedSource").Text("metadata"));
+        Assert.Equal(before, site.SourceSnapshot());
+    }
+
+    [Fact]
+    public async Task FailedInitialScanKeepsPreviousIndexAndAllowsManualRetry()
+    {
+        await using var site = new TestSite(mounted: true);
+        var original = await SeedIndexAsync(site);
+        File.Delete(Path.Combine(site.Sources, "roms/nes/Existing.nes"));
+        // Fail after discovering the new ROM, when reconciliation marks the old one unavailable.
+        site.Sql("""
+            CREATE TRIGGER reject_reconciliation BEFORE UPDATE OF mounted_source ON roms
+            BEGIN SELECT RAISE(ABORT, 'fixture rejected reconciliation'); END;
+            """);
+        await site.StartAsync();
+        var failed = await site.WaitForInitialScanAsync();
+        Assert.Contains("fixture rejected reconciliation", failed.Text("error"));
+        Assert.False(failed.TryGetProperty("lastSuccessfulScanAt", out _));
+        using var owner = site.Client();
+        (await owner.Get("roms")).GetProperty("roms").Single().Is(original);
+
+        site.Sql("DROP TRIGGER reject_reconciliation");
+        var retry = await owner.Api("POST", "mounted-library");
+        Assert.False(retry.GetProperty("running").GetBoolean());
+        Assert.False(retry.TryGetProperty("error", out _));
+        Assert.True(retry.Timestamp("lastSuccessfulScanAt") >= failed.Timestamp("lastScanFinishedAt"));
+        Assert.Equal(1, retry.GetProperty("unavailable").GetInt32());
+        Assert.Equal("New.nes", (await owner.Get("roms")).GetProperty("roms").Single().Text("fileName"));
+    }
+
     [Fact]
     public async Task ImmutableAliasesAndBiosesAreIndexedRegardlessOfUiAndSettingsSurviveRestart()
     {
@@ -39,10 +130,9 @@ public sealed class MountedLibrary
         site.Source("bios/fds/DISKSYS.ROM", "not firmware"u8.ToArray());
         site.Source("bios/private.txt", [7]);
         var before = site.SourceSnapshot();
-        await site.StartAsync();
+        var scan = await site.StartIndexedAsync();
         using var owner = site.Client();
         using var guest = site.Client("other");
-        var scan = await owner.Api("POST", "mounted-library");
         Assert.False(scan.GetProperty("running").GetBoolean());
         Assert.Equal(3, scan.GetProperty("indexed").GetInt32());
         Assert.Equal(1, scan.GetProperty("unsupported").GetInt32());
@@ -98,7 +188,7 @@ public sealed class MountedLibrary
         (await owner.Get("mounted-library")).GetProperty("platforms").Is(scan.GetProperty("platforms"));
         await site.StopAsync();
         site.Settings["SHARED_LIBRARY_ONLY"] = "true";
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var restarted = site.Client();
         (await restarted.Get("mounted-library")).GetProperty("settings").Is(settings);
         await restarted.Error("POST", "roms", 403, "You are using a shared library and cannot modify its contents.",
@@ -113,10 +203,9 @@ public sealed class MountedLibrary
         await using var site = new TestSite(mounted: true);
         site.Source("roms/nes/Existing.nes", Cartridge());
         var before = site.SourceSnapshot();
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var owner = site.Client();
         using var other = site.Client("other");
-        await owner.Api("POST", "mounted-library");
         var mounted = (await owner.Get("roms")).Rom("Existing.nes");
         var id = mounted.Text("id");
         var upload = (await owner.UploadRom()).Text("id");
@@ -156,9 +245,8 @@ public sealed class MountedLibrary
     {
         await using var site = new TestSite(mounted: true);
         var path = site.Source("roms/nes/Existing.nes", [1]);
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var owner = site.Client();
-        await owner.Api("POST", "mounted-library");
         var game = (await owner.Get("roms")).GetProperty("roms").Single();
         var id = game.Text("id");
         var content = $"roms/{id}/content";

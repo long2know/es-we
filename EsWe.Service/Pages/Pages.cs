@@ -41,10 +41,12 @@ internal static partial class Api
         private readonly bool isHome;
         private readonly string detected;
         private readonly string language;
+        private readonly bool legacy;
+        private readonly JsonObject? mountedLibrary;
         private readonly JsonObject preference;
         private readonly Dictionary<string, string> query = new(StringComparer.Ordinal);
 
-        internal PageLoader(HttpContext c, string? target)
+        internal PageLoader(HttpContext c, string? target, bool legacy = false)
         {
             if (target is null || !target.StartsWith('/') ||
                 target.StartsWith("//", StringComparison.Ordinal) || target.Contains('#') || target.Any(char.IsControl))
@@ -52,6 +54,7 @@ internal static partial class Api
 
             this.c = c;
             this.target = target;
+            this.legacy = legacy;
             options = Options(c);
             user = Current(c);
             authMode = EffectiveAuthMode(c);
@@ -67,6 +70,9 @@ internal static partial class Api
                     query.TryAdd(pair.DecodeName().ToString(), pair.DecodeValue().ToString());
 
             detected = PageTitles.Detect(c.Request);
+            // A scan finishing during page assembly must not mark older BIOS or shelf data as refreshed.
+            if (!legacy && options.EnableSharedRomLibrary && user is not null)
+                mountedLibrary = c.RequestServices.GetRequiredService<MountedLibrary>().Status();
             preference = Preference(c);
             isHome = route is [] || (route is [var locale] && PageTitles.Locale(locale) is not null);
             language = route switch
@@ -109,7 +115,7 @@ internal static partial class Api
             };
         }
 
-        private JsonObject WithCommon(JsonObject data, bool legacy = false)
+        private JsonObject WithCommon(JsonObject data)
         {
             var host = c.Request.Host.Value ?? "";
             data["authMode"] = authMode;
@@ -124,8 +130,7 @@ internal static partial class Api
             data["isOfficialHost"] = host.Equals("retroassembly.com", StringComparison.OrdinalIgnoreCase) ||
                 host.EndsWith("-retroassembly.arianrhodsandlot.workers.dev", StringComparison.OrdinalIgnoreCase);
             data["language"] = language;
-            data["mountedLibrary"] = !legacy && options.EnableSharedRomLibrary && user is not null
-                ? c.RequestServices.GetRequiredService<MountedLibrary>().Status() : null;
+            data["mountedLibrary"] = mountedLibrary;
             data["preference"] ??= legacy && user is null ? null : preference;
             // The original single-fetch client uses "node" as its non-Worker capability flag.
             data["runtimeKey"] = legacy ? "node" : "dotnet";

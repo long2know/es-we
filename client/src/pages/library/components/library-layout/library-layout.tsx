@@ -15,6 +15,7 @@ import { FocusIndicator } from './focus-indicator.tsx'
 import { LayoutHeader } from './layout-header/layout-header.tsx'
 import { LayoutMain } from './layout-main.tsx'
 import { LayoutMenu } from './layout-menu/layout-menu.tsx'
+import { MountedScanStatus } from './mounted-scan-status.tsx'
 import { SearchModal } from './search-modal/search-modal.tsx'
 import { SidebarContainer } from './sidebar-container.tsx'
 import '../../utils/nostalgist.ts'
@@ -83,7 +84,10 @@ export default function LibraryLayout({ children }: Readonly<PropsWithChildren>)
           )}
         </SidebarContainer>
 
-        <LayoutMain>{children}</LayoutMain>
+        <LayoutMain>
+          <MountedScanStatus />
+          {children}
+        </LayoutMain>
 
         <div className='top-0 right-0 left-72 z-11 hidden h-4 bg-(--accent-9) lg:fixed lg:block' />
         <div className='inset-y-0 right-0 z-11 hidden h-full w-4 bg-(--accent-9) lg:fixed lg:block' />

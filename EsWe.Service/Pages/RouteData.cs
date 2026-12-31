@@ -37,9 +37,10 @@ internal static partial class Api
     {
         c.Response.Headers.CacheControl = "private, no-store";
         c.Response.Headers.Append("Vary", "Accept");
-        var loader = new PageLoader(c, RouteTarget(c));
-        if (c.Request.GetTypedHeaders().Accept.Any(item => item.Quality is not <= 0 &&
-            item.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase)))
+        var json = c.Request.GetTypedHeaders().Accept.Any(item => item.Quality is not <= 0 &&
+            item.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase));
+        var loader = new PageLoader(c, RouteTarget(c), legacy: !json);
+        if (json)
         {
             var data = loader.Load();
             if (!HttpMethods.IsHead(c.Request.Method))
@@ -102,7 +103,7 @@ internal static partial class Api
             JsonObject? common = null;
             if (root || (page is not null && id != "routes/login"))
             {
-                common = WithCommon(new JsonObject(), legacy: true);
+                common = WithCommon(new JsonObject());
                 if (root)
                     result.Data("root", common);
             }

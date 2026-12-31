@@ -84,10 +84,12 @@ internal sealed class TestSite : IAsyncDisposable
             $":{File.GetLastWriteTimeUtc(path).Ticks}:{Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))}"))
         .ToArray();
 
+    public SqliteConnection CreateConnection() =>
+        new(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
+
     public object? Sql(string text, params (string Name, object Value)[] parameters)
     {
-        var options = new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false };
-        using var db = new SqliteConnection(options.ToString());
+        using var db = CreateConnection();
         db.Open();
         using var command = db.CreateCommand();
         command.CommandText = text;
@@ -210,6 +212,33 @@ internal sealed class TestSite : IAsyncDisposable
             if (offset >= 0 && Uri.TryCreate(line[(offset + marker.Length)..], UriKind.Absolute, out var url)
                 && url.Host == "127.0.0.1" && url.Port > 0)
                 listening.TrySetResult(url);
+        }
+    }
+
+    public async Task<JsonElement> StartIndexedAsync()
+    {
+        await StartAsync();
+        var scan = await WaitForInitialScanAsync();
+        Assert.True(scan.TryGetProperty("lastSuccessfulScanAt", out _), $"{scan}\n{Log}");
+        return scan;
+    }
+
+    public async Task<JsonElement> WaitForInitialScanAsync(bool running = false)
+    {
+        using var http = Client();
+        var timer = Stopwatch.StartNew();
+        var milestone = running ? "lastScanStartedAt" : "lastScanFinishedAt";
+        while (true)
+        {
+            var scan = await http.Get("mounted-library");
+            if (scan.TryGetProperty(milestone, out _))
+            {
+                Assert.Equal(running, scan.GetProperty("running").GetBoolean());
+                return scan;
+            }
+            if (timer.Elapsed > TimeSpan.FromSeconds(10))
+                Assert.Fail($"Timed out waiting for {milestone}: {scan}\n{Log}");
+            await Task.Delay(25);
         }
     }
 

@@ -20,7 +20,7 @@ public sealed class Metadata
         const string message = "Mounted metadata network access is disabled by server policy";
         await using var site = new TestSite(mounted: true);
         site.Source("roms/nes/Pulse.nes", Cartridge());
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var http = site.Client();
         var original = (await http.Get("roms")).GetProperty("roms").Single();
         var path = $"roms/{original.Text("id")}";
@@ -90,7 +90,7 @@ public sealed class Metadata
         site.Settings["MSLEUTH_HOST"] = provider.Origin + "/";
         site.Source("roms/nes/Unlabelled.zip", ZippedCartridge());
         var before = site.SourceSnapshot();
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var http = site.Client();
         var id = (await http.Get("roms")).GetProperty("roms").Single().Text("id");
         var rom = $"roms/{id}";

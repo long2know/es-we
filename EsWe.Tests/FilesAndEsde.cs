@@ -30,10 +30,9 @@ public sealed class FilesAndEsde
         site.Source("roms/nes/Hidden.nes", [4]);
         var xml = site.Source("gamelists/nes/gamelist.xml", Encoding.UTF8.GetBytes(List));
         var before = site.SourceSnapshot();
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var owner = site.Client();
         using var reader = site.Client("other");
-        await owner.Api("POST", "mounted-library");
         site.Sql("UPDATE roms SET status=0 WHERE file_name='Hidden.nes'");
         var rom = (await reader.Get("roms")).GetProperty("roms").Single();
         var id = rom.Text("id");
@@ -119,11 +118,10 @@ public sealed class FilesAndEsde
         site.Source($"media/ps1/marquees/{stem}.png", marquee);
         site.Source($"media/psx/covers/{stem}.png", [0]);
         var before = site.SourceSnapshot();
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var owner = site.Client();
         using var reader = site.Client("other");
         using var anonymous = site.Client(null);
-        await owner.Api("POST", "mounted-library");
         var rom = (await reader.Get("roms")).GetProperty("roms").Single();
         Assert.Equal("Night Signals", rom.Text("gameName"));
         rom.GetProperty("gameBoxartFileIds").Is(null);

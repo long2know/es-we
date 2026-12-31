@@ -13,7 +13,7 @@ const platforms = allPlatforms.filter(({ name }) => name !== 'sega32x' && !isMou
 export function PlatformSettings() {
   const { t } = useTranslation()
   const { isLoading: isUpdating, preference, update } = usePreference()
-  const { data, enabled, error, isLoading, isValidating, mutate } = useMountedLibrary({ poll: true })
+  const { data, enabled, error, isLoading, isValidating, mutate } = useMountedLibrary({ poll: 'metadata' })
   const [hideEmpty, setHideEmpty] = useState(false)
   const [requestFailed, setRequestFailed] = useState(false)
   const selectablePlatforms = enabled ? allPlatforms : platforms
@@ -84,7 +84,8 @@ export function PlatformSettings() {
                 </Button>
               </Callout.Root>
             ) : null}
-            {data && detectedPlatforms.length === 0 ? (
+            {data?.running ? <output>{t('mountedLibrary.scanning')}</output> : null}
+            {data && !data.running && !data.error && detectedPlatforms.length === 0 ? (
               <p className='text-sm'>{t('mountedLibrary.noDetected')}</p>
             ) : null}
           </div>

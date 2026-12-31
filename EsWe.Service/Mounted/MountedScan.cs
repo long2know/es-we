@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Dapper;
+using Microsoft.Data.Sqlite;
 
 namespace EsWe.Service;
 
@@ -59,39 +60,32 @@ internal sealed partial class MountedLibrary
         return discovered;
     }
 
-    private void PerformScan(MountedSources roots, CancellationToken ct)
+    private ScanSnapshot PerformScan(MountedSources roots, CancellationToken ct)
     {
-        var started = ScanTime();
-        _snapshot = _snapshot with { Started = started, Running = true, Error = null };
-        try
+        ct.ThrowIfCancellationRequested();
+        var discovered = DiscoverRoms(roots.Roms, AutomaticMetadataEnabled ? "pending" : "disabled", ct);
+        var zips = InspectPlaylists(roots.Roms, discovered, _snapshot.FloppyZips, ct);
+        ct.ThrowIfCancellationRequested();
+        var esde = new EsdeIndex(Options);
+        esde.Scan(discovered.Select(pair => (pair.Key, pair.Value.Platform, pair.Value.Source)));
+        foreach (var item in discovered.Values)
         {
-            var discovered = DiscoverRoms(roots.Roms, AutomaticMetadataEnabled ? "pending" : "disabled", ct);
-            var zips = InspectPlaylists(roots.Roms, discovered, _snapshot.FloppyZips, ct);
-            var esde = new EsdeIndex(Options);
-            esde.Scan(discovered.Select(pair => (pair.Key, pair.Value.Platform, pair.Value.Source)));
-            foreach (var item in discovered.Values)
-            {
-                if (esde.Lookup(item.Relative) is { } local) item.Source["esde"] = local;
-            }
-            var warnings = new List<string>(esde.Warnings);
-            var bios = DiscoverBios(roots.Bios, warnings, ct);
-            var next = new ScanSnapshot
-            {
-                Bios = bios,
-                Esde = esde,
-                FloppyZips = zips,
-                Started = started,
-                Warnings = warnings.Take(100).ToArray()
-            };
-            Reconcile(roots, discovered, ct);
-            var finished = ScanTime();
-            _snapshot = next with { Success = finished, Finished = finished };
+            ct.ThrowIfCancellationRequested();
+            if (esde.Lookup(item.Relative) is { } local) item.Source["esde"] = local;
         }
-        catch (Exception error)
+        var warnings = new List<string>(esde.Warnings);
+        var bios = DiscoverBios(roots.Bios, warnings, ct);
+        var next = new ScanSnapshot
         {
-            _snapshot = _snapshot with { Running = false, Error = error.Message, Finished = ScanTime() };
-            throw;
-        }
+            Bios = bios,
+            Esde = esde,
+            FloppyZips = zips,
+            Started = _snapshot.Started,
+            Warnings = warnings.Take(100).ToArray()
+        };
+        Reconcile(roots, discovered, ct);
+        var finished = ScanTime();
+        return next with { Success = finished, Finished = finished };
     }
 
     private static readonly string[] ScannedFields =
@@ -107,12 +101,38 @@ internal sealed partial class MountedLibrary
     private static JsonObject ReadSource(RomRow rom) =>
         JsonNode.Parse(rom.MountedSource!) as JsonObject ?? throw new InvalidDataException("Invalid mounted source record");
 
+    private static SqliteTransaction BeginScanWrite(SqliteConnection connection, CancellationToken ct)
+    {
+        // SQLite waits synchronously for a writer. Keep its normal timeout, but check shutdown between waits.
+        var timeout = connection.DefaultTimeout;
+        var deadline = Environment.TickCount64 + timeout * 1000L;
+        try
+        {
+            connection.DefaultTimeout = 1;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    return connection.BeginTransaction();
+                }
+                catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6 && Environment.TickCount64 < deadline) { }
+            }
+        }
+        finally
+        {
+            connection.DefaultTimeout = timeout;
+        }
+    }
+
     private void Reconcile(MountedSources roots, Dictionary<string, ScanItem> discovered, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         roots.Roms.AssertAvailable();
         roots.Bios?.AssertAvailable();
         using var connection = Db.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = BeginScanWrite(connection, ct);
+        ct.ThrowIfCancellationRequested();
         var existing = connection.Query<RomRow>("""
             SELECT id, file_id, platform, mounted_source FROM roms
             WHERE user_id IS NULL AND mounted_source IS NOT NULL

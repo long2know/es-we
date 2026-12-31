@@ -1,6 +1,6 @@
 import { Button, Callout, Card, Switch, TextField } from '#@/ui/index.ts'
 import { DateTime } from 'luxon'
-import { startTransition, useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useRevalidator } from 'react-router'
 import useSWRMutation from 'swr/mutation'
@@ -14,12 +14,10 @@ type MountedSettingsUpdate = InferRequestType<(typeof client)['mounted-library']
 export function RomMetadataSettings() {
   const { t, i18n } = useTranslation()
   const { revalidate } = useRevalidator()
-  const { data, error, isLoading, isValidating, mutate } = useMountedLibrary({ poll: true })
+  const { data, error, isLoading, isValidating, mutate } = useMountedLibrary({ poll: 'metadata' })
   const [requestError, setRequestError] = useState<string>()
   const [settingsSaved, setSettingsSaved] = useState(false)
   const [activeAction, setActiveAction] = useState<MountedAction>()
-  const completion = `${data?.lastScanFinishedAt || ''}:${data?.metadata.lastFinishedAt || ''}`
-  const previousCompletion = useRef(completion)
 
   const { isMutating: isUpdating, trigger: updateSettings } = useSWRMutation(
     { endpoint: 'mounted-library', method: 'patch' },
@@ -39,19 +37,6 @@ export function RomMetadataSettings() {
       return await parseResponse(client['mounted-library'].metadata.$post({ json: {} }))
     },
   )
-
-  useEffect(() => {
-    if (previousCompletion.current !== completion) {
-      previousCompletion.current = completion
-      startTransition(async () => {
-        try {
-          await revalidate()
-        } catch {
-          setRequestError(t('mountedLibrary.loadFailed'))
-        }
-      })
-    }
-  }, [completion, revalidate, t])
 
   function formatTime(value?: string) {
     if (!value) {
@@ -173,7 +158,7 @@ export function RomMetadataSettings() {
             {scanning ? <output>{t('mountedLibrary.scanning')}</output> : null}
             {data.error ? (
               <p className='text-sm text-(--red-11)' role='alert'>
-                {data.error}
+                {t('mountedLibrary.scan')}: {t('common.failed')}
               </p>
             ) : null}
             {data.warnings.length > 0 ? (

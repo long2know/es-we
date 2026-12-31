@@ -143,10 +143,9 @@ public sealed class Saves
         await using var site = new TestSite(mounted: true);
         var source = site.Source("roms/nes/Battery.nes", Cartridge());
         site.Source("roms/nes/Plain.nes", [1, 2, 3]);
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var http = site.Client();
         http.DefaultRequestHeaders.Add(AccountHeader, "owner");
-        await http.Api("POST", "mounted-library");
         var list = await http.Get("roms");
         var game = list.Rom("Battery.nes");
         var id = game.Text("id");

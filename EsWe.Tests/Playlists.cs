@@ -12,10 +12,9 @@ public sealed class Playlists
         var blue = site.Source("roms/ps1/Set/Parts/Blue.CHD", "blue data"u8.ToArray());
         site.Source("roms/ps1/Set/Broken.m3u", "Red.chd\nAbsent.chd\n"u8.ToArray());
         var before = site.SourceSnapshot();
-        await site.StartAsync();
+        await site.StartIndexedAsync();
         using var http = site.Client();
         using var other = site.Client("other");
-        await http.Api("POST", "mounted-library");
         var list = await http.Get("roms");
         Assert.Equal(4, list.GetProperty("pagination").GetProperty("total").GetInt32());
         var game = list.Rom("Set/Show.m3u");
@@ -78,9 +77,8 @@ public sealed class Playlists
         const string folder = "amiga1200/Nested/Relay.m3u";
         foreach (var name in names.Reverse()) site.Source($"roms/{folder}/{name}", Encoding.UTF8.GetBytes(name));
         var before = site.SourceSnapshot();
-        await site.StartAsync();
+        var scan = await site.StartIndexedAsync();
         using var http = site.Client();
-        var scan = await http.Api("POST", "mounted-library");
         scan.GetProperty("platforms").Single().Is(new { indexed = 1, platform = "amiga1200", unsupported = 0 });
         var rom = (await http.Get("roms")).GetProperty("roms").Single();
         var id = rom.Text("id");

@@ -5,7 +5,8 @@ using Dapper;
 
 namespace EsWe.Service;
 
-internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, IHttpClientFactory http) : BackgroundService
+internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, IHttpClientFactory http,
+    IHostApplicationLifetime lifetime, ILogger<MountedLibrary> logger) : BackgroundService
 {
     internal LibraryDb Db { get; } = db;
     internal EsWeOptions Options { get; } = options;
@@ -15,10 +16,12 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
     private readonly MountedSources? _sources = ConfiguredSources(options);
     private readonly Lock _work = new();
     private readonly SemaphoreSlim _reschedule = new(0, 1);
-    private Task _scan = Task.CompletedTask;
+    private TaskCompletionSource<bool>? _scan;
     private Task _metadataJob = Task.CompletedTask;
-    private CancellationToken _stopping;
-    private volatile MountedLibrarySettingRow _settings = new()
+    private CancellationToken _stopping = lifetime.ApplicationStopping;
+    private const string SelectSettings = "SELECT * FROM mounted_library_settings WHERE id = 1";
+    private volatile MountedLibrarySettingRow? _settings;
+    private readonly MountedLibrarySettingRow _defaults = new()
     {
         AutomaticMetadata = options.SharedRomMetadataEnabled,
         ScanIntervalSeconds = options.SharedRomScanInterval
@@ -33,50 +36,66 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         ? _sources : throw new ApiError(404, "Mounted library is not enabled");
 
     internal bool AutomaticMetadataEnabled =>
-        Options.EnableSharedRomLibrary && Options.SharedRomMetadataEnabled && _settings.AutomaticMetadata;
+        Options.EnableSharedRomLibrary && Options.SharedRomMetadataEnabled && _settings?.AutomaticMetadata == true;
 
     private static string ScanTime() =>
         DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
-    public override async Task StartAsync(CancellationToken cancellationToken)
+    private void LoadSettings()
     {
-        if (_sources != null)
+        if (_settings != null) return;
+        using var connection = Db.Open();
+        var settings = connection.QuerySingleOrDefault<MountedLibrarySettingRow>(SelectSettings);
+        if (settings == null)
         {
-            using (var connection = Db.Open())
-            {
-                connection.Execute("""
-                    INSERT INTO mounted_library_settings (id, automatic_metadata, scan_interval_seconds, updated_at)
-                    VALUES (1, @AutomaticMetadata, @ScanIntervalSeconds, @Now) ON CONFLICT(id) DO NOTHING
-                    """, new { _settings.AutomaticMetadata, _settings.ScanIntervalSeconds, Now = Api.Now() });
-                _settings = connection.QuerySingle<MountedLibrarySettingRow>(
-                    "SELECT * FROM mounted_library_settings WHERE id = 1");
-            }
-            if (_settings.ScanIntervalSeconds is < 0 or > 86400)
-                throw new InvalidDataException("Invalid mounted library settings");
-            await ScanAsync(cancellationToken);
+            using var transaction = BeginScanWrite(connection, _stopping);
+            connection.Execute("""
+                INSERT INTO mounted_library_settings (id, automatic_metadata, scan_interval_seconds, updated_at)
+                VALUES (1, @AutomaticMetadata, @ScanIntervalSeconds, @Now) ON CONFLICT(id) DO NOTHING
+                """, new { _defaults.AutomaticMetadata, _defaults.ScanIntervalSeconds, Now = Api.Now() }, transaction);
+            settings = connection.QuerySingle<MountedLibrarySettingRow>(SelectSettings, transaction: transaction);
+            transaction.Commit();
         }
-        await base.StartAsync(cancellationToken);
+        if (settings.ScanIntervalSeconds is < 0 or > 86400)
+            throw new InvalidDataException("Invalid mounted library settings");
+        lock (_work) _settings ??= settings;
+    }
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (_sources != null) RequestScan();
+        return base.StartAsync(cancellationToken);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _stopping = stoppingToken;
         if (_sources == null) return;
-        ScheduleMetadata(null, false, false, automatic: true);
-        while (!stoppingToken.IsCancellationRequested)
+        // Kestrel can be draining a POST that is waiting for this very scan.
+        using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lifetime.ApplicationStopping);
+        _stopping = shutdown.Token;
+        try
         {
-            var seconds = _settings.ScanIntervalSeconds;
-            if (await _reschedule.WaitAsync(seconds == 0 ? Timeout.Infinite : seconds * 1000, stoppingToken))
-                continue;
-            try
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
+            await started.Task.WaitAsync(_stopping);
+
+            while (!_stopping.IsCancellationRequested)
             {
-                await ScanAsync(stoppingToken);
-                ScheduleMetadata(null, false, false, automatic: true);
+                var seconds = (_settings ?? _defaults).ScanIntervalSeconds;
+                var signaled = await _reschedule.WaitAsync(seconds == 0 ? Timeout.Infinite : seconds * 1000, _stopping);
+                lock (_work)
+                {
+                    // A settings change alone resets the timer. A timeout requests a periodic scan.
+                    if (signaled && _scan == null) continue;
+                    _scan ??= NewScan();
+                }
+                RunScan(_sources, _stopping);
             }
-            catch (Exception) when (!stoppingToken.IsCancellationRequested)
-            {
-                // The failed scan has published its error without changing the index.
-            }
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
+        finally
+        {
+            lock (_work) _scan?.TrySetResult(false);
         }
     }
 
@@ -84,7 +103,7 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
     {
         await base.StopAsync(cancellationToken);
         Task pending;
-        lock (_work) pending = Task.WhenAll(_scan.IsCompleted ? Task.CompletedTask : _scan, _metadataJob);
+        lock (_work) pending = _metadataJob;
         try
         {
             await pending.WaitAsync(cancellationToken);
@@ -94,41 +113,73 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
 
     internal void ScheduleMetadata(string? platform, bool retryArtwork, bool artworkOnly, bool automatic = false)
     {
-        if (automatic && (!AutomaticMetadataEnabled || _stopping.IsCancellationRequested)) return;
-        _ = Sources;
-        if (!Options.SharedRomMetadataEnabled)
-            throw new ApiError(403, "Mounted metadata network access is disabled by server policy");
         lock (_work)
         {
+            if (automatic)
+            {
+                if (!AutomaticMetadataEnabled || _stopping.IsCancellationRequested ||
+                    _snapshot is not { Running: false, Success: not null, Error: null }) return;
+            }
+            else
+            {
+                _ = Sources;
+                if (!Options.SharedRomMetadataEnabled)
+                    throw new ApiError(403, "Mounted metadata network access is disabled by server policy");
+            }
             if (_metadataJob.IsCompleted)
                 _metadataJob = EnrichAsync(platform, retryArtwork, artworkOnly, automatic, _stopping);
         }
     }
 
-    private Task ScanAsync(CancellationToken ct)
+    private TaskCompletionSource<bool> NewScan()
     {
-        var sources = Sources;
+        _snapshot = _snapshot with { Started = ScanTime(), Running = true, Error = null };
+        return new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private TaskCompletionSource<bool> RequestScan()
+    {
         lock (_work)
         {
-            if (_scan.IsCompleted) _scan = Task.Run(() => PerformScan(sources, ct), ct);
+            _ = Sources;
+            if (_scan == null)
+            {
+                _scan = NewScan();
+                if (_reschedule.CurrentCount == 0) _reschedule.Release();
+            }
             return _scan;
         }
     }
 
-    internal async Task<JsonObject> RescanAsync()
+    private void RunScan(MountedSources sources, CancellationToken ct)
     {
-        _ = Sources;
+        ScanSnapshot result;
         try
         {
-            await ScanAsync(_stopping);
+            ct.ThrowIfCancellationRequested();
+            LoadSettings();
+            result = PerformScan(sources, ct);
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            throw new ApiError(503, "Mounted scan failed; previous index preserved. See scan status.");
+            ct.ThrowIfCancellationRequested();
+            logger.LogError(error, "Mounted scan failed; previous index preserved");
+            result = _snapshot with { Running = false, Error = error.Message, Finished = ScanTime() };
         }
-        var status = Status();
-        ScheduleMetadata(null, false, false, automatic: true);
-        return status;
+        lock (_work)
+        {
+            _snapshot = result;
+            _scan!.SetResult(result.Error == null);
+            _scan = null;
+        }
+        if (result.Error == null) ScheduleMetadata(null, false, false, automatic: true);
+    }
+
+    internal async Task<JsonObject> RescanAsync()
+    {
+        if (!await RequestScan().Task)
+            throw new ApiError(503, "Mounted scan failed; previous index preserved. See scan status.");
+        return Status();
     }
 
     internal JsonObject UpdateSettings(bool? automatic, int? seconds)
@@ -136,6 +187,7 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         _ = Sources;
         if ((automatic == null && seconds == null) || seconds is < 0 or > 86400)
             throw new ApiError(400, "Invalid mounted library settings");
+        LoadSettings();
         lock (_work)
         {
             using var connection = Db.Open();
@@ -154,7 +206,9 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
     internal JsonObject Status()
     {
         _ = Sources;
+        var scan = _snapshot;
         using var connection = Db.Open();
+        var settings = _settings ?? connection.QuerySingleOrDefault<MountedLibrarySettingRow>(SelectSettings) ?? _defaults;
         var rows = connection.Query<(string Platform, int Indexed, int Unsupported, int Unavailable)>($"""
             SELECT r.platform,
                 sum(json_extract(r.mounted_source, '$.available') = 1),
@@ -176,8 +230,6 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
                     ["unsupported"] = row.Unsupported
                 });
         }
-        var scan = _snapshot;
-        var settings = _settings;
         var status = new JsonObject
         {
             ["biosCount"] = scan.Bios.Files.Count,

@@ -4,6 +4,7 @@ import { metadata } from '#@/constants/metadata.ts'
 import { isMountedOnlyPlatform } from '#@/constants/platform.ts'
 import { routes } from '#@/pages/routes.ts'
 import { getPlatformIcon } from '#@/utils/client/library.ts'
+import { useMountedLibrary } from '../../hooks/use-mounted-library.ts'
 import { usePlatform } from '../../hooks/use-platform.ts'
 import { UploadButton } from '../../platform/components/upload-button.tsx'
 import { UploadSelectButton } from '../../platform/components/upload-select-button.tsx'
@@ -14,11 +15,16 @@ export function GameListEmpty() {
   const { gameFilter } = useLoaderData<{ gameFilter?: string }>()
   const { pathname, search } = useLocation()
   const platform = usePlatform()
+  const { hideEmpty } = useMountedLibrary()
 
   const isLibrary = pathname === routes.libraryRoms || pathname === routes.libraryHome
   const isHistory = pathname === routes.libraryHistory
   const isFavorites = pathname === routes.libraryFavorites
   const favorite = new URLSearchParams(search).get('favorite') === '1'
+
+  if (hideEmpty && (isLibrary || platform) && !favorite) {
+    return null
+  }
 
   if (gameFilter) {
     return (
