@@ -30,7 +30,8 @@ function hasOverlay() {
 
 function revealChoice(element: HTMLElement, carousel: boolean) {
   const alignment = carousel ? 'center' : 'nearest'
-  element.scrollIntoView({ block: alignment, inline: alignment })
+  const row = element.closest('.esde-row') ?? element
+  row.scrollIntoView({ block: alignment, inline: alignment })
 }
 
 function showChoice(element: HTMLElement | null | undefined, carousel: boolean) {
@@ -45,6 +46,8 @@ export interface GameInput {
   favorite: boolean
   filter: string
   goToPage: (page: number, fromEnd?: boolean) => void
+  inspect: (romId: string) => void
+  inspecting: boolean
   restore?: { left: number; top: number }
   search: (filter?: string, favorite?: boolean) => void
 }
@@ -53,6 +56,7 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
   const root = useRef<HTMLElement>(null)
   const { switchTo } = useBrowseMode()
   const [find, setFind] = useState<'filter' | 'page'>()
+  const detailsScroll = useRef<GameInput['restore']>(undefined)
   const location = useLocation()
   const navigate = useNavigate()
   const navigation = useNavigation()
@@ -61,7 +65,8 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
   const [paused] = useSpatialNavigationPaused()
   const [settingsOpen] = useSettingsDialogOpen()
   const carousel = view === 'system'
-  const blocked = launched || paused || settingsOpen || Boolean(find) || navigation.state !== 'idle'
+  const inspecting = game?.inspecting
+  const blocked = launched || paused || settingsOpen || inspecting || Boolean(find) || navigation.state !== 'idle'
 
   function selected() {
     return root.current?.querySelector<HTMLAnchorElement>('.esde-choice[aria-current="true"]')
@@ -75,18 +80,24 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
   useLayoutEffect(() => {
     if (find) return
     const choice = selected()
-    const restore = game?.restore
+    const scroller = choice?.closest<HTMLElement>('.esde-list, .esde-rail')
+    if (inspecting && scroller) {
+      detailsScroll.current = { left: scroller.scrollLeft, top: scroller.scrollTop }
+      return
+    }
+    const restore = game?.restore ?? detailsScroll.current
+    detailsScroll.current = undefined
     if (!hasOverlay()) {
-      if (choice?.parentElement && restore) {
+      if (choice && scroller && restore) {
         choice.focus({ preventScroll: true })
-        choice.parentElement.scrollTo({ left: restore.left, top: restore.top, behavior: 'instant' })
+        scroller.scrollTo({ left: restore.left, top: restore.top, behavior: 'instant' })
       } else if (choice) {
         showChoice(choice, carousel)
       } else {
         recovery()?.focus({ preventScroll: true })
       }
     }
-    if (!choice?.parentElement) {
+    if (!choice || !scroller) {
       return
     }
     // Rotation, theme changes and grid reflow can move the focused item outside the viewport.
@@ -96,10 +107,10 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
       if (!restoring) revealChoice(choice, carousel)
       restoring = false
     })
-    observer.observe(choice.parentElement)
+    observer.observe(scroller)
     observer.observe(choice)
     return () => observer.disconnect()
-  }, [carousel, find, location.key, selection, view])
+  }, [carousel, find, inspecting, location.key, selection, view])
 
   function back() {
     if (opening) {
@@ -190,7 +201,7 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
     const inMenu = menu?.contains(active)
     if (action === 'confirm') {
       const target = active instanceof HTMLElement && active.matches('a, button') ? active : selected() ?? recovery()
-      if (game && target?.dataset.romId) {
+      if (game && target instanceof HTMLAnchorElement && target.dataset.romId) {
         game.activate(target.dataset.romId)
       } else {
         target?.click()
@@ -203,6 +214,9 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
       }
     } else if (action === 'find') {
       if (game) setFind('filter')
+    } else if (action === 'details') {
+      const id = (active instanceof HTMLElement ? active.dataset.romId : undefined) ?? selection
+      if (game && id) game.inspect(id)
     } else if (action === 'view') {
       changeView()
     } else if (action === 'previousPage' || action === 'nextPage') {
@@ -232,6 +246,7 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
       return
     }
     const mapped: Record<string, BrowseAction> = {
+      i: 'details',
       m: 'menu',
       v: 'view',
       [keyboard.input_player1_l1]: 'previousPage',
@@ -240,6 +255,7 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
       [keyboard.input_player1_r2]: 'last',
       [keyboard.input_player1_select]: 'find',
       [keyboard.input_player1_start]: 'menu',
+      [keyboard.input_player1_x]: 'details',
       [keyboard.input_player1_y]: 'view',
       [keyboard.input_player1_down]: 'down',
       [keyboard.input_player1_left]: 'left',

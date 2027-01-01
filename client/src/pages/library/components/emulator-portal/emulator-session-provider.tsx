@@ -47,6 +47,7 @@ interface DirectSession {
   controller: AbortController
   onExit: () => void
   own: (playback: Playback) => void
+  startFresh: boolean
 }
 
 function dispose({ emulator, playlistPlayback }: Playback) {
@@ -56,7 +57,7 @@ function dispose({ emulator, playlistPlayback }: Playback) {
   }
 }
 
-function useDirectSession(onExit?: () => void) {
+function useDirectSession(onExit: (() => void) | undefined, startFresh: boolean) {
   const [session, setSession] = useState<DirectSession>()
   const [, setLaunched] = useEmulatorLaunched()
   const [, setFullscreen] = useIsFullscreen()
@@ -71,6 +72,7 @@ function useDirectSession(onExit?: () => void) {
     setSession({
       controller,
       onExit,
+      startFresh,
       own(playback) {
         // A core may finish preparing after Back, before SWR even publishes its result.
         if (controller.signal.aborted) {
@@ -91,7 +93,7 @@ function useDirectSession(onExit?: () => void) {
       setPending(false)
       setPaused(false)
     }
-  }, [onExit, setFullscreen, setLaunched, setPaused, setPending, setVisible])
+  }, [onExit, setFullscreen, setLaunched, setPaused, setPending, setVisible, startFresh])
   return session
 }
 
@@ -105,8 +107,14 @@ const EmulatorSessionContext = createContext<{
   setPlaylistStartFailed: (failed: boolean) => void
 } | null>(null)
 
-export function EmulatorSessionProvider({ children, onExit }: Readonly<{ children: ReactNode; onExit?: () => void }>) {
-  const direct = useDirectSession(onExit)
+interface EmulatorSessionProviderProps {
+  children: ReactNode
+  onExit?: () => void
+  startFresh?: boolean
+}
+
+export function EmulatorSessionProvider({ children, onExit, startFresh = false }: Readonly<EmulatorSessionProviderProps>) {
+  const direct = useDirectSession(onExit, startFresh)
   const { fileId, mountedSource } = useRom()
   const { end, offset } = mountedSource?.pbpEndPatch ?? {}
   const revision = mountedSource?.revision

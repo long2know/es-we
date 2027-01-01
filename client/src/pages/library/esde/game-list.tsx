@@ -1,5 +1,5 @@
-import { Heart20Filled, Warning20Regular } from '@fluentui/react-icons'
-import { useMemo, useRef } from 'react'
+import { Heart20Filled, Info20Regular, Warning20Regular } from '@fluentui/react-icons'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useLoaderData, useLocation, useNavigate, useNavigation } from 'react-router'
 import { platformMap } from '#@/constants/platform.ts'
@@ -13,6 +13,7 @@ import { BrowseArtwork } from './browse-artwork.tsx'
 import { BrowseLayout } from './browse-layout.tsx'
 import { useBrowsePosition } from './browse-position.ts'
 import { useBrowseKey, type GameView } from './browse-state.ts'
+import { GameDetails } from './game-details.tsx'
 import { requestGameLaunch, useGameListReturn } from './game-launch.ts'
 import { GamePreview } from './game-preview.tsx'
 
@@ -31,6 +32,7 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
   const account = useBrowseKey()
   const restore = useGameListReturn(account, view)
   const list = useRef<HTMLDivElement>(null)
+  const [details, setDetails] = useState<{ from: string; id: string }>()
   const activating = useRef(false)
   const navigate = useNavigate()
   const navigation = useNavigation()
@@ -40,6 +42,8 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
   const previous = roms.findIndex(({ id }) => id === (restore?.romId ?? position.games[platform]?.id))
   const index = previous >= 0 ? previous : state?.esdeFromEnd ? roms.length - 1 : 0
   const selected = roms[index]
+  const inspecting = details?.from === key && details.id === selected?.id
+  const detailsLabel = t('esde.browse.details')
   const filtered = Boolean(favorite || gameFilter)
   const offset = (pagination.current - 1) * pagination.size
   const title = [t(platformMap[platform].displayNameI18nKey), favorite && t('nav.favorites'), gameFilter]
@@ -80,16 +84,23 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
     void navigate({ hash, search: params.toString() }, { preventScrollReset: true, state: { esdeFromEnd: fromEnd } })
   }
 
-  async function activate(romId: string) {
+  function inspect(id: string) {
+    if (activating.current || navigation.state !== 'idle') return
+    select(id)
+    setDetails({ from: key, id })
+  }
+
+  async function activate(romId: string, startFresh = false) {
     const rom = roms.find(({ id }) => id === romId)
     if (!rom || !account || !list.current || activating.current || navigation.state !== 'idle') return
 
     select(romId)
+    setDetails(undefined)
     activating.current = true
     const { scrollLeft: left, scrollTop: top } = list.current
     try {
       await navigate(getRomUrl(rom), {
-        state: requestGameLaunch({ account, from: key, left, romId, top, view }),
+        state: requestGameLaunch({ account, from: key, left, romId, top, view }, startFresh),
       })
     } finally {
       activating.current = false
@@ -104,6 +115,8 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
         favorite: Boolean(favorite),
         filter: gameFilter,
         goToPage,
+        inspect,
+        inspecting,
         restore: previous >= 0 ? restore : undefined,
         search: applyFilters,
       }}
@@ -121,36 +134,52 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
             const name = rom.gameName || getRomGoodcodes(rom).rom || rom.fileName
             const unavailable = rom.mountedSource && (!rom.mountedSource.available || rom.mountedSource.unsupportedReason)
             return (
-              <Link
-                aria-current={active}
-                className='esde-choice esde-game'
-                data-rom-id={rom.id}
-                data-testid='esde-game'
-                key={rom.id}
-                onClick={(event) => {
-                  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-                  event.preventDefault()
-                  void activate(rom.id)
-                }}
-                onFocus={() => select(rom.id)}
-                onPointerMove={(event) => {
-                  if (event.pointerType === 'mouse' && !active && navigation.state === 'idle') {
-                    event.currentTarget.focus({ preventScroll: true })
-                  }
-                }}
-                tabIndex={active ? 0 : -1}
-                title={name}
-                to={getRomUrl(rom)}
-              >
-                {view === 'grid' ? (
-                  <div className='esde-cover'><BrowseArtwork rom={rom} /></div>
-                ) : (
-                  <span aria-hidden className='esde-number'>{offset + i + 1}</span>
-                )}
-                <span className='esde-game-name'>{name}</span>
-                {rom.isFavorite ? <Heart20Filled aria-label={t('nav.favorites')} role='img' /> : null}
-                {unavailable ? <Warning20Regular aria-label={t('esde.browse.unavailable', 'Unavailable')} role='img' /> : null}
-              </Link>
+              <div className='esde-row' key={rom.id}>
+                <Link
+                  aria-current={active}
+                  className='esde-choice esde-game'
+                  data-rom-id={rom.id}
+                  data-testid='esde-game'
+                  onClick={(event) => {
+                    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+                    event.preventDefault()
+                    void activate(rom.id)
+                  }}
+                  onFocus={() => select(rom.id)}
+                  onPointerMove={(event) => {
+                    if (event.pointerType === 'mouse' && !active && !inspecting && navigation.state === 'idle') {
+                      event.currentTarget.focus({ preventScroll: true })
+                    }
+                  }}
+                  tabIndex={active ? 0 : -1}
+                  title={name}
+                  to={getRomUrl(rom)}
+                >
+                  {view === 'grid' ? (
+                    <div className='esde-cover'><BrowseArtwork rom={rom} /></div>
+                  ) : (
+                    <span aria-hidden className='esde-number'>{offset + i + 1}</span>
+                  )}
+                  <span className='esde-game-name'>{name}</span>
+                  {rom.isFavorite ? <Heart20Filled aria-label={t('nav.favorites')} role='img' /> : null}
+                  {unavailable ? <Warning20Regular aria-label={t('esde.browse.unavailable', 'Unavailable')} role='img' /> : null}
+                </Link>
+                <button
+                  aria-haspopup='dialog'
+                  aria-keyshortcuts='I'
+                  aria-label={`${detailsLabel} · ${name}`}
+                  className='esde-inspect'
+                  data-rom-id={rom.id}
+                  data-testid='esde-details'
+                  onClick={() => inspect(rom.id)}
+                  tabIndex={active ? 0 : -1}
+                  title={detailsLabel}
+                  type='button'
+                >
+                  <Info20Regular aria-hidden />
+                  {view === 'grid' ? detailsLabel : null}
+                </button>
+              </div>
             )
           })}
         </div>
@@ -168,6 +197,14 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
       )}
       {selected && (view === 'detailed' || view === 'video') ? (
         <GamePreview key={selected.id} rom={selected} video={view === 'video'} />
+      ) : null}
+      {inspecting && selected ? (
+        <GameDetails
+          close={() => setDetails(undefined)}
+          key={`${account}:${selected.id}:${selected.fileId}:${selected.mountedSource?.revision}`}
+          launch={(startFresh) => void activate(selected.id, startFresh)}
+          rom={selected}
+        />
       ) : null}
     </BrowseLayout>
   )

@@ -4,6 +4,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from '@
 import { DateTime } from 'luxon'
 import type { ScraperMatches, ScraperProvider } from '../src/api/esde.ts'
 import type { MountedLibrarySettings, Rom } from '../src/api/models.ts'
+import type { MountedLibraryStatus } from '../src/constants/mounted-library.ts'
 import { checkExport, checkMounted, file, getGame, json, mediaFile, mounted, publicContent, scraper } from './esde/artifacts.ts'
 import { credentials, selectedCover, sourceCover, video } from './esde/fixture.ts'
 import { installPad, nintendoPad, pressPad } from './esde/gamepad.ts'
@@ -248,7 +249,7 @@ async function checkGamelistLayout(page: Page) {
   const hints = page.locator('.esde-hints > span')
   for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, page.viewportSize()!]) {
     await page.setViewportSize(size)
-    for (const [index, action] of ['A Start', 'B Back', 'Start Menu'].entries()) {
+    for (const [index, action] of ['A Play', 'B Back', 'Start Menu'].entries()) {
       await expect(hints.nth(index)).toHaveText(action)
       await expect(hints.nth(index)).toBeInViewport({ ratio: 1 })
     }
@@ -291,7 +292,7 @@ async function browse(page: Page, game: Rom) {
 
   const current = page.locator('[data-testid=esde-game][aria-current=true]')
   await expect(page.getByTestId('esde-game')).toHaveCount(2)
-  await expect(hint).toHaveText('A Start')
+  await expect(hint).toHaveText('A Play')
   await expect(current).toHaveText(/Amber Station|Zinc Harbor/u)
   if (await current.getAttribute('data-rom-id') !== game.id) await page.keyboard.press('ArrowDown')
   await expect(current).toContainText('Amber Station')
@@ -578,6 +579,84 @@ test('fill gaps across the system and download the desktop changes @batch', asyn
     await checkExport(page, await readFile(await download.path()))
   })
 })
+
+for (const view of ['detailed', 'grid']) {
+  test(`${view} recovers local media after startup without changing the selected game @restart`, async ({ baseURL, page }) => {
+    await account(page.request, 'login')
+    await indexed(page.request, false, manualOnly)
+    const game = await getGame(page.request)
+    const cover = new URL(mediaFile(game, 'covers'), baseURL).href
+    const still = new URL(mediaFile(game, 'screenshots'), baseURL).href
+    const clip = new URL(mediaFile(game, 'videos'), baseURL).href
+    const attempts: string[] = []
+    const recovered: string[] = []
+    let restoring = true
+    function duringRestore(status: MountedLibraryStatus) {
+      return {
+        ...status, running: true, restoring: true, lastSuccessfulScanAt: undefined, lastScanFinishedAt: undefined,
+        scanProgress: { phase: 'media', processed: 0, total: 2 },
+      }
+    }
+    const loader = '**/library/platform/nes.data'
+    await page.route(loader, async route => {
+      const response = await route.fetch()
+      const data = await json(response)
+      if (restoring) data.mountedLibrary = duringRestore(data.mountedLibrary)
+      await route.fulfill({ response, json: data })
+    })
+    await page.route(`**/${mounted}`, async route => {
+      const response = await route.fetch()
+      const status = await json(response)
+      await route.fulfill({ response, json: restoring ? duringRestore(status) : status })
+    })
+    for (const src of [cover, still, clip]) {
+      await page.route(src, async route => {
+        if (restoring) {
+          attempts.push(src)
+          await route.fulfill({ status: 404, headers: { 'cache-control': 'private, no-store' } })
+        } else {
+          recovered.push(src)
+          await route.continue()
+        }
+      })
+    }
+
+    await page.goto('library/platform/nes')
+    await page.getByTestId('esde-toggle').click()
+    const stage = page.getByTestId('esde-gamelist')
+    await expect(stage).toHaveAttribute('data-view', 'detailed')
+    if (view === 'grid') {
+      await page.keyboard.press('v')
+      await page.keyboard.press('v')
+    }
+    await expect(stage).toHaveAttribute('data-view', view)
+    const current = stage.locator('[data-testid=esde-game][aria-current=true]')
+    await expect(current).toHaveAttribute('data-rom-id', game.id)
+    await expect(page.getByTestId('mounted-scan-status')).toBeVisible()
+    await expect.poll(() => attempts).toContain(view === 'grid' ? cover : clip)
+    const artwork = view === 'grid' ? current.locator('.esde-cover') : stage.locator('.esde-artwork')
+    await expect(artwork.locator('video')).toHaveCount(0)
+    const list = await stage.locator('.esde-list').evaluateHandle(element => element)
+    const top = await list.evaluate(element => element.scrollTop)
+    const refreshed = page.waitForResponse(loader)
+    restoring = false
+    await refreshed
+    await expect(page.getByTestId('mounted-scan-status')).toHaveCount(0)
+    const image = artwork.locator('img.esde-image')
+    await expect(image).toHaveJSProperty('currentSrc', view === 'grid' ? cover : still)
+    await expect(image).toHaveJSProperty('naturalWidth', 8)
+    if (view === 'detailed') {
+      await playing(artwork.locator('video.esde-video'))
+      expect(recovered.filter(src => src === clip)).toEqual([clip])
+    } else {
+      expect(recovered).toContain(cover)
+      expect(recovered).not.toContain(still)
+    }
+    await expect(current).toHaveAttribute('data-rom-id', game.id)
+    await expect(current).toBeFocused()
+    expect(await list.evaluate(element => [element.isConnected, element.scrollTop])).toEqual([true, top])
+  })
+}
 
 test('Detailed shows art immediately, delays live video per selection and falls back on failure @restart', async ({
   baseURL,

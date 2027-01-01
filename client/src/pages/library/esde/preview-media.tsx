@@ -1,7 +1,7 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Rom } from '#@/api/models.ts'
 import { getEsdeCoverFileIds } from '#@/utils/client/mounted-cover.ts'
+import { useMediaFailures } from '../hooks/use-media-failures.ts'
 import { isImageFile, isVideoFile } from '../platform/rom/components/game-media-dialog/utils.ts'
 import { getFileUrl } from '../utils/file.ts'
 import { BrowseArtwork } from './browse-artwork.tsx'
@@ -21,7 +21,7 @@ interface PreviewMediaProps {
 
 export function PreviewMedia({ rom, themeImage, themed, video }: Readonly<PreviewMediaProps>) {
   const { t } = useTranslation()
-  const [failed, setFailed] = useState<string[]>([])
+  const { fail, failed } = useMediaFailures()
   const media = rom.mountedSource?.esde?.media
   const covers = getEsdeCoverFileIds(rom)
   const stills = [
@@ -30,7 +30,7 @@ export function PreviewMedia({ rom, themeImage, themed, video }: Readonly<Previe
     media?.find(({ kind, fileId }) => kind === 'miximages' && covers.includes(fileId))?.fileId,
   ]
   const images = [themeImage, ...stills.map((id) => id && getFileUrl(id))]
-  const image = images.find((src) => src && !failed.includes(src))
+  const image = images.find((src) => src && !failed(src))
   const clip = gameClip(rom)
   const removed = rom.mountedSource?.artwork === 'manual' && !rom.gameBoxartFileIds
   const marquee = !themed && !removed && media?.find(({ kind }) => kind === 'marquees')?.fileId
@@ -43,11 +43,11 @@ export function PreviewMedia({ rom, themeImage, themed, video }: Readonly<Previe
           alt=''
           className='esde-image'
           key={image}
-          onError={() => setFailed((previous) => [...previous, image])}
+          onError={() => fail(image)}
           src={image}
         />
       ) : (
-        <BrowseArtwork eager rom={rom} />
+        <BrowseArtwork eager failedPreview={failed} rom={rom} />
       )}
       {clip ? (
         <PreviewVideo

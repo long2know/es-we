@@ -34,7 +34,7 @@ export interface LibraryLoaderData extends CommonLoaderData {
   recentlyLaunchedRoms: LaunchRecord[]
 }
 
-export async function loadPageData<T extends CommonLoaderData = CommonLoaderData>({ request }: LoaderFunctionArgs) {
+export async function loadPageData<T extends CommonLoaderData = CommonLoaderData>({ request }: Pick<LoaderFunctionArgs, 'request'>) {
   const url = new URL(request.url)
   const path = stripBasePath(url.pathname)
   if (!path || path.startsWith('//')) {

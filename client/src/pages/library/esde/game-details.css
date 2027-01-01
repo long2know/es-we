@@ -1,0 +1,102 @@
+.fui-DialogSurface.esde-info-dialog {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: 1rem;
+  height: min(42rem, 100dvh - 2rem);
+}
+
+.esde-info-content {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: clamp(0.75rem, 3vw, 2rem);
+  align-content: start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font-size: clamp(1rem, 2vmin, 1.125rem);
+  line-height: 1.5;
+  padding-inline-end: 0.5rem;
+}
+
+.esde-info-cover {
+  position: sticky;
+  top: 0;
+  height: min(40dvh, 20rem);
+  padding: 0.5rem;
+  border-radius: 0.75rem;
+  background: var(--gray-3);
+}
+
+.esde-info-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6em 1em;
+  padding-block: 1em;
+}
+
+.esde-info-facts dt {
+  font-size: 0.875em;
+  font-weight: 600;
+  color: var(--gray-11);
+}
+
+.esde-info-actions {
+  display: flex;
+  gap: 0.65rem;
+}
+
+.esde-info-actions .fui-Button {
+  min-height: 2.75rem;
+  padding-inline: 1rem;
+  font-size: 1rem;
+}
+
+.esde-info-actions .fui-Button:last-child {
+  margin-inline-start: auto;
+}
+
+.esde-info-actions .fui-Button:focus {
+  outline-color: var(--colorStrokeFocus2);
+}
+
+@media (max-width: 540px) {
+  .esde-info-content {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline-end: 0;
+  }
+
+  .esde-info-cover {
+    position: static;
+    height: min(30dvh, 15rem);
+  }
+
+  .esde-info-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .esde-info-actions .fui-Button {
+    padding-inline: 0.25rem;
+    font-size: 0.875rem;
+  }
+
+  .esde-info-actions .fui-Button:last-child {
+    margin-inline-start: 0;
+  }
+
+  .esde-info-actions .fui-Button:first-child:nth-last-child(3) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-height: 500px) {
+  .fui-DialogSurface.esde-info-dialog {
+    gap: 0.5rem;
+    padding: 1rem;
+  }
+
+  .esde-info-cover {
+    height: min(30dvh, 9rem);
+  }
+}

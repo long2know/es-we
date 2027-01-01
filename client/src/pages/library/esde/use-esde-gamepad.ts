@@ -6,6 +6,7 @@ function getButtons({ confirmButton, cancelButton, gamepad }: ReturnType<typeof 
   const bindings = [
     [confirmButton, 'confirm'],
     [cancelButton, 'back'],
+    [gamepad.input_player1_x_btn, 'details'],
     [gamepad.input_player1_y_btn, 'view'],
     [gamepad.input_player1_select_btn, 'find'],
     [gamepad.input_player1_start_btn, 'menu'],

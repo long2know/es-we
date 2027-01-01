@@ -30,6 +30,7 @@ import { enableN64PadStartup, n64InputBindings } from '#@/pages/library/utils/n6
 import { withPuaeControls } from '#@/pages/library/utils/puae-controls.ts'
 import { PuaeBootError } from '#@/pages/library/utils/puae-media.ts'
 import { preparePuaeMedia, startPuae } from '#@/pages/library/utils/puae.ts'
+import { getCompatibleSnapshot } from '#@/pages/library/utils/resume-state.ts'
 import { focus, offCancel, onCancel } from '#@/pages/library/utils/spatial-navigation.ts'
 import { getDemoFileURL } from '#@/utils/isomorphic/cdn.ts'
 import { getGlobalCSSVars } from '#@/utils/isomorphic/misc.ts'
@@ -82,10 +83,10 @@ export function useEmulator() {
   const core = activeEmulator?.core ?? playbackCore ?? preference.emulator.platform[rom.platform].core
   const romId = activeEmulator?.romId ?? rom.id
   const playlist = activeEmulator ? activeEmulator.playlistPlayback?.playlist : rom.mountedSource?.playlist
-  const resumeState =
-    state?.core === core &&
-    (!direct || (state.romId === romId && state.userId === currentUser?.id && state.fileId)) &&
-    isCompatiblePlaylistState(playlist, state.playlist) ? state : undefined
+  // Resolve the choice before preparing a core: preparation can download the snapshot.
+  const resumeState = direct
+    ? direct.startFresh ? undefined : getCompatibleSnapshot(rom, currentUser?.id, core, state)
+    : state?.core === core && isCompatiblePlaylistState(playlist, state.playlist) ? state : undefined
 
   const platformShader = preference.emulator.platform[rom.platform].shader
   const shader =
@@ -206,7 +207,7 @@ export function useEmulator() {
       return
     }
 
-    if (!withState && !playlistPlayback) {
+    if (!withState && !playlistPlayback && !direct?.startFresh) {
       emulator.getEmulator().on('beforeLaunch', () => {
         // Nostalgist stages the latest state even when Start, not Continue, was selected.
         const path: unknown = Reflect.get(emulator.getEmulator(), 'stateFilePath')

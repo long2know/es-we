@@ -21,7 +21,8 @@ import { useBrowseInput, type GameInput } from './use-browse-input.ts'
 import './browse.css'
 
 const keys = {
-  back: 'Esc', confirm: 'Enter', find: '/', first: 'Home', last: 'End', menu: 'M', nextPage: 'PgDn', previousPage: 'PgUp', view: 'V',
+  back: 'Esc', confirm: 'Enter', details: 'I', find: '/', first: 'Home', last: 'End',
+  menu: 'M', nextPage: 'PgDn', previousPage: 'PgUp', view: 'V',
 }
 const nintendo = ['B', 'A', 'Y', 'X', 'L', 'R', 'ZL', 'ZR', 'Select', 'Start', 'L3', 'R3', '↑', '↓', '←', '→']
 const xbox = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Select', 'Start', 'L3', 'R3', '↑', '↓', '←', '→']
@@ -148,9 +149,10 @@ export function BrowseLayout({ children, current, game, pagination, platform, ro
               </Button>
             </div>
             <div className='esde-hints'>
-              <span>{hint('confirm')} {t(rom ? 'emulator.start' : 'common.confirm')}</span>
+              <span>{hint('confirm')} {t(rom ? 'esde.browse.play' : 'common.confirm')}</span>
               <span>{hint('back')} {t('common.back')}</span>
               <span>{hint('menu')} {t('common.menu')}</span>
+              {rom ? <span>{hint('details')} {t('esde.browse.details')}</span> : null}
             </div>
             {pagination && pagination.pages > 1 ? (
               <nav aria-label={t('esde.browse.pages', 'Pages')} className='esde-step'>

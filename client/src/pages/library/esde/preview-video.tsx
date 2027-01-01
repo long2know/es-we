@@ -1,7 +1,8 @@
 import { attemptAsync } from 'es-toolkit'
-import { type ReactNode, useCallback, useLayoutEffect, useState } from 'react'
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation, useNavigation } from 'react-router'
 import { useEmulatorLaunched, useSettingsDialogOpen, useSpatialNavigationPaused } from '../atoms.ts'
+import { useMediaFailures } from '../hooks/use-media-failures.ts'
 import { getFileUrl } from '../utils/file.ts'
 import { useBrowseMode } from './browse-state.ts'
 
@@ -20,6 +21,19 @@ export function PreviewVideo({ fallback, marquee, src }: Readonly<PreviewVideoPr
   const [settings] = useSettingsDialogOpen()
   const blocked = launched || paused || settings || navigation.state !== 'idle' || (view !== 'detailed' && view !== 'video')
   const [phase, setPhase] = useState<'waiting' | 'loading' | 'playing' | 'failed'>('waiting')
+  const { fail, failed, pending } = useMediaFailures()
+  const marqueeUrl = marquee && getFileUrl(marquee)
+  const pendingClip = pending(src)
+  const retry = useRef(false)
+
+  useLayoutEffect(() => {
+    if (phase === 'waiting' || phase === 'playing') {
+      retry.current = pendingClip
+    } else if (phase === 'failed' && retry.current && !pendingClip) {
+      retry.current = false
+      setPhase('loading')
+    }
+  }, [pendingClip, phase])
 
   useLayoutEffect(() => {
     setPhase('waiting')
@@ -96,12 +110,12 @@ export function PreviewVideo({ fallback, marquee, src }: Readonly<PreviewVideoPr
         playsInline
         ref={start}
       />
-      {marquee && phase === 'playing' ? (
+      {marqueeUrl && phase === 'playing' && !failed(marqueeUrl) ? (
         <img
           alt=''
           className='esde-marquee'
-          onError={({ currentTarget }) => { currentTarget.hidden = true }}
-          src={getFileUrl(marquee)}
+          onError={() => fail(marqueeUrl)}
+          src={marqueeUrl}
         />
       ) : null}
     </>

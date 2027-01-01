@@ -274,6 +274,21 @@ async function pagedShelf(page: Page) {
   return { first, last, start: padding[0], secondPage: padding[size] }
 }
 
+async function checkCompactList(page: Page) {
+  await page.setViewportSize({ width: 320, height: 568 })
+  const list = page.getByTestId('esde-gamelist')
+  await expect(list).toHaveAttribute('data-view', 'detailed')
+  for (const control of ['esde-game', 'esde-details']) {
+    for (let i = 0; i < 4; i++) await expect(list.getByTestId(control).nth(i)).toBeInViewport({ ratio: 1 })
+  }
+  const overflow = await page.locator('.esde-browse').evaluate(root =>
+    [document.documentElement, root, ...root.querySelectorAll('.esde-header, .esde-footer, .esde-list')]
+      .filter(node => node.scrollWidth > node.clientWidth || (!node.matches('.esde-list') && node.scrollHeight > node.clientHeight))
+      .map(node => node.className || node.tagName),
+  )
+  expect(overflow, 'Only the game list should scroll, vertically').toEqual([])
+}
+
 test.describe('ES-DE discovery', () => {
   test.use({ hasTouch: true })
 
@@ -294,6 +309,13 @@ test.describe('ES-DE discovery', () => {
     const input = page.getByTestId('esde-find-input')
     const favorites = page.getByTestId('esde-find-favorites')
     const picker = page.getByTestId('esde-find-page')
+    const details = page.getByTestId('esde-details-dialog')
+    const launchFiles = [filePath(first.fileId), filePath(last.fileId), '/fceumm_libretro.zip', '/api/v1/launch_records']
+    const starts: string[] = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (launchFiles.some(file => path.endsWith(file))) starts.push(path)
+    })
 
     async function selected(id: string) {
       await expect(current).toHaveAttribute('data-rom-id', id)
@@ -303,9 +325,26 @@ test.describe('ES-DE discovery', () => {
 
     await selected(start.id)
     await expect(page.locator('.esde-hints kbd').first()).toHaveAttribute('data-button', '0')
+    await checkCompactList(page)
     await page.keyboard.press('End')
     await selected(last.id)
     expect(new URL(page.url()).searchParams.get('page')).toBe('11')
+
+    await test.step('The separate Details target inspects a different row without activating its link', async () => {
+      const before = page.url()
+      const button = page.locator(`[data-testid=esde-details][data-rom-id="${first.id}"]`)
+      await expect(button).toHaveAccessibleName('Details · Palette-0')
+      await button.tap()
+      await expect(details).toContainText('Palette-0')
+      await expect(details.getByTestId('esde-details-play')).toBeFocused()
+      await expect(details.getByTestId('esde-details-resume')).toHaveCount(0)
+      await expect(details.getByTestId('esde-details-fresh')).toHaveCount(0)
+      await details.getByTestId('esde-details-back').tap()
+      await expect(details).not.toBeAttached()
+      await expect(page).toHaveURL(before)
+      await selected(first.id)
+    })
+
     await page.keyboard.press('Home')
     await selected(start.id)
     await pressPad(page, 7)
@@ -346,6 +385,16 @@ test.describe('ES-DE discovery', () => {
     await pressPad(page, 0)
     await expect(page).toHaveURL(filtered)
     await selected(first.id)
+    await expect(page.locator('.esde-hints')).toContainText('Y Details')
+    await pressPad(page, 3)
+    await expect(details.getByTestId('esde-details-play')).toBeFocused()
+    await pressPad(page, 15)
+    await expect(details.getByTestId('esde-details-back')).toBeFocused()
+    await pressPad(page, 1)
+    await expect(details).not.toBeAttached()
+    await expect(page).toHaveURL(filtered)
+    await selected(first.id)
+    expect(starts, 'Inspecting games must not fetch the ROM or core or record a play').toEqual([])
 
     await page.setViewportSize({ width: 390, height: 844 })
     await page.getByTestId('esde-find').tap()
@@ -404,6 +453,10 @@ test.describe('ES-DE discovery', () => {
     await expect(input).toBeFocused()
     await pressPad(page, 2)
     await expect(row).toBeFocused()
+    await pressPad(page, 1)
+    await expect(page.getByTestId('esde-details-play')).toBeFocused()
+    await pressPad(page, 2)
+    await expect(row).toBeFocused()
     await pressPad(page, 3)
     await expect(page.getByTestId('esde-player').getByRole('alert')).toBeVisible()
     await pressPad(page, 2)
@@ -446,9 +499,13 @@ test.describe('ES-DE direct play', () => {
     const rows = page.getByTestId('esde-game')
     const current = list.locator('[data-testid=esde-game][aria-current=true]')
     const player = page.getByTestId('esde-player')
+    const details = page.getByTestId('esde-details-dialog')
+    const resume = details.getByTestId('esde-details-resume')
+    const fresh = details.getByTestId('esde-details-fresh')
     await expect(rows).toHaveCount(games.size)
     await expect(rows.first()).toBeFocused()
-    await expect(page.locator('.esde-hints > span').first()).toHaveText('Enter Start')
+    await expect(page.locator('.esde-hints > span').first()).toHaveText('Enter Play')
+    await expect(page.locator('.esde-hints')).toContainText('I Details')
     for (const mode of ['video', 'grid', 'basic']) {
       await page.keyboard.press('v')
       await expect(list).toHaveAttribute('data-view', mode)
@@ -493,6 +550,7 @@ test.describe('ES-DE direct play', () => {
       await expect(page).toHaveURL(shelf)
       await expect(page.locator('canvas#canvas')).not.toBeAttached()
       await expect(player).not.toBeAttached()
+      await expect(details).not.toBeAttached()
       await expect(list).toHaveAttribute('data-view', 'basic')
       await expect(current).toHaveAttribute('data-rom-id', game.id)
       await expect(current).toBeFocused()
@@ -501,6 +559,16 @@ test.describe('ES-DE direct play', () => {
       expect(await classic.jsonValue(), 'No Classic page between ES-DE selection and return').toEqual([])
       expect(launches).toBe(count)
     }
+
+    await test.step('I and Escape inspect the scrolled row in place without starting a session', async () => {
+      const before = await page.evaluate(() => [performance.timeOrigin, history.length])
+      await page.keyboard.press('i')
+      await expect(details.getByTestId('esde-details-play')).toBeFocused()
+      await expect(page).toHaveURL(shelf)
+      await page.keyboard.press('Escape')
+      await returned(rom, 0)
+      expect(await page.evaluate(() => [performance.timeOrigin, history.length])).toEqual(before)
+    })
 
     const saved = await test.step('Enter boots directly; Save & Exit preserves green RAM and list position', async () => {
       await play(rom, () => page.keyboard.press('Enter'), 'red', 'ESDE cold boot')
@@ -518,17 +586,63 @@ test.describe('ES-DE direct play', () => {
       return state
     })
 
-    await test.step('Controller confirm resumes without a Continue click; Exit returns to the same row', async () => {
-      const [state] = await Promise.all([
-        page.waitForResponse(filePath(saved.fileId), { timeout: coreTimeout }),
-        play(rom, () => confirmFromPad(page), 'green', 'ESDE controller resume'),
-      ])
-      expect(state.ok()).toBe(true)
+    const snapshot = filePath(saved.fileId)
+    const snapshotPath = new URL(snapshot, baseURL).pathname
+    const before = await page.request.get(snapshot)
+    await expect(before).toBeOK()
+    const bytes = await before.body()
+    expect(bytes.length).toBeGreaterThan(100)
+    const reads: string[] = []
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === snapshotPath) reads.push(request.method())
+    })
+
+    await test.step('Start fresh boots red without fetching or replacing the green snapshot', async () => {
+      await expect(page.locator('.esde-hints > span').first()).toHaveText('Enter Play')
+      await page.keyboard.press('i')
+      await expect(resume).toBeFocused()
+      await expect(resume).toHaveAccessibleName('Resume')
+      await expect(fresh).toHaveAccessibleName('Start fresh')
+      await expect(details.getByTestId('esde-details-play')).toHaveCount(0)
+      expect(launches).toBe(1)
+      await play(rom, () => fresh.tap(), 'red', 'ESDE start fresh')
       await page.keyboard.press('Escape')
       await pauseButton(page, 'Exit').click()
       await returned(rom, 2)
+      expect(reads, 'Neither Details nor Start fresh may fetch a saved machine').toEqual([])
+      const states = await page.request.get(`api/v1/roms/${rom.id}/states?type=manual`)
+      expect(await states.json()).toEqual([expect.objectContaining({ id: saved.id, fileId: saved.fileId })])
+      const after = await page.request.get(snapshot)
+      await expect(after).toBeOK()
+      expect((await after.body()).equals(bytes), 'Saved machine bytes after Start fresh').toBe(true)
+    })
+
+    await test.step('Controller confirm resumes without a Continue click; Exit returns to the same row', async () => {
+      const [state] = await Promise.all([
+        page.waitForResponse(snapshot, { timeout: coreTimeout }),
+        play(rom, () => confirmFromPad(page), 'green', 'ESDE controller resume'),
+      ])
+      expect(state.ok()).toBe(true)
+      expect(reads).toContain('GET')
+      await page.keyboard.press('Escape')
+      await pauseButton(page, 'Exit').click()
+      await returned(rom, 3)
       await page.keyboard.press('ArrowUp')
       await expect(rows.nth(games.size - 3)).toHaveAttribute('aria-current', 'true')
+      await page.keyboard.press('ArrowDown')
+      await expect(selected).toBeFocused()
+    })
+
+    await test.step('Resume in Details restores green RAM even when the snapshot is cached', async () => {
+      await page.keyboard.press('i')
+      await expect(resume).toBeFocused()
+      await expect(resume).toHaveAccessibleName('Resume')
+      await expect(fresh).toBeEnabled()
+      expect(launches).toBe(3)
+      await play(rom, () => page.keyboard.press('Enter'), 'green', 'ESDE Details resume')
+      await page.keyboard.press('Escape')
+      await pauseButton(page, 'Exit').click()
+      await returned(rom, 4)
     })
 
     await test.step('A failed click does not record a play; Retry boots the clicked cartridge', async () => {
@@ -536,18 +650,18 @@ test.describe('ES-DE direct play', () => {
       await page.route(path, route => route.fulfill({ status: 503 }))
       await rows.last().click()
       await expect(player.getByRole('alert')).toBeVisible()
-      expect(launches).toBe(2)
+      expect(launches).toBe(4)
       await page.unroute(path)
       await play(other, () => page.getByTestId('esde-player-retry').click(), 'red', 'ESDE retry')
       await page.keyboard.press('Escape')
       await pauseButton(page, 'Exit').click()
-      await returned(other, 3)
+      await returned(other, 5)
     })
 
     await test.step('Tap a different row; only the original activation launches', async () => {
       await play(rom, () => selected.tap(), 'green', 'ESDE touch resume')
       await page.goBack()
-      await returned(rom, 4)
+      await returned(rom, 6)
       const canonical = `library/platform/nes/rom/${rom.fileName}?rom_id=${rom.id}`
       for (const navigate of [() => page.goForward(), () => page.reload(), () => page.goto(canonical)]) {
         await navigate()
@@ -556,7 +670,7 @@ test.describe('ES-DE direct play', () => {
         await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeEnabled()
         await expect(player).not.toBeAttached()
         await expect(page.locator('canvas#canvas')).not.toBeAttached()
-        expect(launches).toBe(4)
+        expect(launches).toBe(6)
       }
     })
   })

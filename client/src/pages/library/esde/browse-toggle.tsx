@@ -9,9 +9,11 @@ export function BrowseToggle({ autoFocus }: Readonly<{ autoFocus?: boolean }>) {
   if (!available) {
     return null
   }
+  const label = view ? t('esde.browse.classic', 'Classic') : t('esde.browse.esde', 'ES-DE')
 
   return (
     <Button
+      aria-label={label}
       autoFocus={autoFocus}
       data-sn-enabled={view ? undefined : true}
       data-testid='esde-toggle'
@@ -27,7 +29,7 @@ export function BrowseToggle({ autoFocus }: Readonly<{ autoFocus?: boolean }>) {
       title={view ? t('esde.browse.switchClassic', 'Switch to Classic') : t('esde.browse.switchEsde', 'Switch to ES-DE')}
       variant='soft'
     >
-      {view ? t('esde.browse.classic', 'Classic') : t('esde.browse.esde', 'ES-DE')}
+      <span className='esde-mode-label'>{label}</span>
     </Button>
   )
 }
