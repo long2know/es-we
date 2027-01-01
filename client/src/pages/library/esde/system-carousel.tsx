@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon'
-import type { UIEvent } from 'react'
+import { type UIEvent, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLoaderData } from 'react-router'
 import { isPlatformName, platformMap } from '#@/constants/platform.ts'
@@ -34,6 +34,7 @@ export function SystemCarousel() {
   const { data, hideEmpty } = useMountedLibrary()
   const { groups } = useNavigationLinks()
   const { position, remember } = useBrowsePosition()
+  const scrollingByGesture = useRef(false)
   const systems = groups.flatMap(({ links }) =>
     links.flatMap(({ name, text, iconUrl, to }) => isPlatformName(name) ? [{ name, text, iconUrl, to }] : []),
   )
@@ -48,6 +49,18 @@ export function SystemCarousel() {
     indexed !== undefined && t('mountedLibrary.indexedCount', { count: indexed }),
   ].filter(Boolean)
 
+  function beginGesture() {
+    scrollingByGesture.current = true
+  }
+
+  function finishScroll(event: UIEvent<HTMLDivElement>) {
+    // scrollIntoView also emits scrollend, sometimes after a newer keyboard or pad move.
+    if (scrollingByGesture.current) {
+      scrollingByGesture.current = false
+      selectCenteredSystem(event)
+    }
+  }
+
   return (
     <BrowseLayout
       current={selected ? index + 1 : 0}
@@ -58,7 +71,13 @@ export function SystemCarousel() {
     >
       {selected ? (
         <>
-          <div className='esde-rail' onScrollEnd={selectCenteredSystem}>
+          <div
+            className='esde-rail'
+            onFocusCapture={() => { scrollingByGesture.current = false }}
+            onPointerDown={beginGesture}
+            onScrollEnd={finishScroll}
+            onWheel={beginGesture}
+          >
             {systems.map(({ name, text, iconUrl, to }, i) => {
               const active = i === index
               const page = position.games[name]?.page

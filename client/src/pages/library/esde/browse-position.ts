@@ -1,5 +1,5 @@
 import { atom, useAtom } from 'jotai'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import type { PlatformName } from '#@/constants/platform.ts'
 import { useBrowseKey } from './browse-state.ts'
@@ -21,22 +21,28 @@ export function useBrowsePosition() {
       return { games: {} }
     }
   })
-  const position = changed ?? saved
-
-  function remember(system: PlatformName, id?: string, page = 1) {
-    const last = position.games[system]
-    if (position.system === system && (!id || (id === last?.id && page === last.page))) {
+  useEffect(() => {
+    if (!changed) {
       return
     }
-    const games = id ? { ...position.games, [system]: { id, page } } : position.games
-    const next = { games, system }
-    setChanged(next)
     try {
-      sessionStorage.setItem(key, JSON.stringify(next))
+      sessionStorage.setItem(key, JSON.stringify(changed))
     } catch {
       // Remember the cursor in memory for this visit.
     }
+  }, [changed, key])
+
+  function remember(system: PlatformName, id?: string, page = 1) {
+    setChanged((current) => {
+      const position = current ?? saved
+      const last = position.games[system]
+      if (position.system === system && (!id || (id === last?.id && page === last.page))) {
+        return current
+      }
+      const games = id ? { ...position.games, [system]: { id, page } } : position.games
+      return { games, system }
+    })
   }
 
-  return { position, remember }
+  return { position: changed ?? saved, remember }
 }
