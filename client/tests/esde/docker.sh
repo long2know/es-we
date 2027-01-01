@@ -108,7 +108,7 @@ start() {
   local network=$1
   local settings=(
     "EsWe__BaseUrl=$prefix" "EsWe__DataDirectory=$data" EsWe__SharedLibraryOnly=true
-    EsWe__EnableSharedRomLibrary=true EsWe__SharedRomScanInterval=0 "EsWe__SharedRomMetadataEnabled=$network"
+    EsWe__EnableSharedRomLibrary=true "EsWe__SharedRomMetadataEnabled=$network"
     "EsWe__SharedRomDirectory=$paths/roms" "EsWe__SharedBiosDirectory=$paths/bios"
     "EsWe__EsdeGamelistsDirectory=$paths/gamelists" "EsWe__EsdeMediaDirectory=$paths/media"
     EsWe__MsleuthHost= EsWe__MsleuthFallbackHost= "SSL_CERT_FILE=$cert"

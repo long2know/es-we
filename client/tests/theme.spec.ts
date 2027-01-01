@@ -28,6 +28,10 @@ const layout = `<theme>
       <pos>0.52 0.4</pos><maxSize>0.36 0.4</maxSize>
     </video>
   </view>
+  <view name="video">
+    <textlist name="games"><pos>0.57 0.1</pos></textlist>
+    <video name="preview"><pos>0.05 0.4</pos></video>
+  </view>
   <variant name="all">
     <aspectRatio name="4:3, 5:4">
       <view name="gamelist"><text name="heading"><pos>0.7 0.3</pos></text></view>
@@ -140,6 +144,13 @@ test('ES-DE XML renders local media, converts to JSON and merges aspect override
   await input.setInputFiles([file('theme.json', json), tile, clip])
   await expect.poll(() => bounds(heading)).toEqual([52, 25, 36, 10])
   await expect(preview).toHaveAttribute('src', /^blob:/u)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('esde-theme-button')).toBeFocused()
+  await page.keyboard.press('v')
+  await expect(theme).toHaveAttribute('data-view', 'video')
+  await expect.poll(() => bounds(theme.locator('.esde-list'))).toEqual([57, 10, 38, 80])
+  await expect.poll(() => bounds(preview)).toEqual([5, 40, 36, 40])
+  await page.getByTestId('esde-theme-button').click()
   await page.getByTestId('esde-theme-reset').click()
   await expect(theme).toHaveAttribute('data-theme-name', 'afterglow')
   await expect(theme.locator('.esde-layer')).toHaveCount(0)

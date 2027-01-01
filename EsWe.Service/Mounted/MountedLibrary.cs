@@ -15,18 +15,34 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
     private static readonly ConditionalWeakTable<EsWeOptions, MountedSources> Configurations = new();
     private readonly MountedSources? _sources = ConfiguredSources(options);
     private readonly Lock _work = new();
+    private readonly Lock _settingsWrite = new();
     private readonly SemaphoreSlim _reschedule = new(0, 1);
-    private TaskCompletionSource<bool>? _scan;
-    private TaskCompletionSource<bool>? _afterScan;
+    private ScanJob? _scan;
+    private ScanJob? _afterScan;
     private Task _metadataJob = Task.CompletedTask;
     private CancellationToken _stopping = lifetime.ApplicationStopping;
     private const string SelectSettings = "SELECT * FROM mounted_library_settings WHERE id = 1";
     private volatile MountedLibrarySettingRow? _settings;
     private readonly MountedLibrarySettingRow _defaults = new()
     {
-        AutomaticMetadata = options.SharedRomMetadataEnabled,
+        AutomaticMetadata = options.SharedRomScanInterval > 0 && options.SharedRomMetadataEnabled,
         ScanIntervalSeconds = options.SharedRomScanInterval
     };
+
+    private enum ScanOutcome { Scanned, Restored, Canceled, Failed }
+
+    private sealed class ScanJob
+    {
+        internal bool MayRestore { get; set; }
+        internal CancellationTokenSource Cancellation { get; } = new();
+        internal TaskCompletionSource<ScanOutcome> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal void Finish(ScanOutcome outcome)
+        {
+            Cancellation.Dispose();
+            Completion.TrySetResult(outcome);
+        }
+    }
 
     private static MountedSources? ConfiguredSources(EsWeOptions options) =>
         options.EnableSharedRomLibrary ? Configurations.GetValue(options, value => MountedSources.From(value)!) : null;
@@ -42,14 +58,14 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
     private static string ScanTime() =>
         DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
-    private void LoadSettings()
+    private void LoadSettings(CancellationToken ct)
     {
         if (_settings != null) return;
         using var connection = Db.Open();
         var settings = connection.QuerySingleOrDefault<MountedLibrarySettingRow>(SelectSettings);
         if (settings == null)
         {
-            using var transaction = BeginScanWrite(connection, _stopping);
+            using var transaction = BeginScanWrite(connection, ct);
             connection.Execute("""
                 INSERT INTO mounted_library_settings (id, automatic_metadata, scan_interval_seconds, updated_at)
                 VALUES (1, @AutomaticMetadata, @ScanIntervalSeconds, @Now) ON CONFLICT(id) DO NOTHING
@@ -64,7 +80,7 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_sources != null) RequestScan();
+        if (_sources != null) _ = RequestScan(startup: true);
         return base.StartAsync(cancellationToken);
     }
 
@@ -84,13 +100,23 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
             {
                 var seconds = (_settings ?? _defaults).ScanIntervalSeconds;
                 var signaled = await _reschedule.WaitAsync(seconds == 0 ? Timeout.Infinite : seconds * 1000, _stopping);
+                ScanJob job;
                 lock (_work)
                 {
-                    // A settings change alone resets the timer. A timeout requests a periodic scan.
-                    if (signaled && _scan == null) continue;
-                    _scan ??= NewScan();
+                    if (_scan == null)
+                    {
+                        if (signaled) continue;
+                        // The old timer can expire while a settings change is waiting on SQLite.
+                        lock (_settingsWrite)
+                        {
+                            if (seconds != (_settings ?? _defaults).ScanIntervalSeconds) continue;
+                            _scan = NewScan();
+                        }
+                    }
+                    job = _scan;
                 }
-                RunScan(_sources, _stopping);
+                using var scan = CancellationTokenSource.CreateLinkedTokenSource(_stopping, job.Cancellation.Token);
+                RunScan(_sources, job, scan.Token);
             }
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
@@ -98,8 +124,9 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         {
             lock (_work)
             {
-                _scan?.TrySetResult(false);
-                _afterScan?.TrySetResult(false);
+                _scan?.Finish(ScanOutcome.Failed);
+                _afterScan?.Finish(ScanOutcome.Failed);
+                _scan = _afterScan = null;
             }
         }
     }
@@ -136,13 +163,13 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         }
     }
 
-    private TaskCompletionSource<bool> NewScan(TaskCompletionSource<bool>? pending = null)
+    private ScanJob NewScan(ScanJob? pending = null)
     {
-        _snapshot = _snapshot with { Started = ScanTime(), Running = true, Error = null };
-        return pending ?? new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _snapshot = _snapshot with { Started = ScanTime(), Running = true, Restoring = false, Error = null };
+        return pending ?? new();
     }
 
-    private TaskCompletionSource<bool> RequestScan(bool afterCurrent = false)
+    private Task<ScanOutcome> RequestScan(bool afterCurrent = false, bool startup = false)
     {
         lock (_work)
         {
@@ -150,35 +177,58 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
             if (_scan == null)
             {
                 _scan = NewScan();
+                _scan.MayRestore = startup;
                 if (_reschedule.CurrentCount == 0) _reschedule.Release();
             }
-            else if (afterCurrent)
-                return _afterScan ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
-            return _scan;
+            else if (afterCurrent || _snapshot.Restoring)
+                return (_afterScan ??= new()).Completion.Task;
+            else
+                _scan.MayRestore = false;
+            return _scan.Completion.Task;
         }
     }
 
-    private void RunScan(MountedSources sources, CancellationToken ct)
+    private bool BeginRestore()
+    {
+        lock (_work)
+        {
+            // An explicit request arriving before restoration starts upgrades this job to a full scan.
+            if (_scan?.MayRestore != true || _settings?.ScanIntervalSeconds != 0) return false;
+            _snapshot = _snapshot with { Restoring = true };
+            return true;
+        }
+    }
+
+    private void RunScan(MountedSources sources, ScanJob job, CancellationToken ct)
     {
         ScanSnapshot result;
+        ScanOutcome outcome;
         try
         {
+            LoadSettings(ct);
             ct.ThrowIfCancellationRequested();
-            LoadSettings();
-            result = PerformScan(sources, ct);
+            var restored = job.MayRestore && _settings?.ScanIntervalSeconds == 0 ? RestoreSavedIndex(sources, ct) : null;
+            result = restored ?? PerformScan(sources, ct);
+            outcome = restored == null ? ScanOutcome.Scanned : ScanOutcome.Restored;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !_stopping.IsCancellationRequested)
+        {
+            result = _snapshot with { Running = false, Restoring = false, Finished = ScanTime() };
+            outcome = ScanOutcome.Canceled;
         }
         catch (Exception error)
         {
-            ct.ThrowIfCancellationRequested();
+            _stopping.ThrowIfCancellationRequested();
             logger.LogError(error, "Mounted scan failed; previous index preserved");
-            result = _snapshot with { Running = false, Error = error.Message, Finished = ScanTime() };
+            result = _snapshot with { Running = false, Restoring = false, Error = error.Message, Finished = ScanTime() };
+            outcome = ScanOutcome.Failed;
         }
         lock (_work)
         {
             _snapshot = result;
-            _scan!.SetResult(result.Error == null);
+            job.Finish(outcome);
             _scan = null;
-            // A scan already in flight may have read the overlay before the last atomic rename.
+            // A restore cannot satisfy a rescan, and a scan in flight may predate an overlay write.
             if (_afterScan != null)
             {
                 _scan = NewScan(_afterScan);
@@ -186,19 +236,32 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
                 if (_reschedule.CurrentCount == 0) _reschedule.Release();
             }
         }
-        if (result.Error == null) ScheduleMetadata(null, false, false, automatic: true);
+        if (outcome == ScanOutcome.Scanned) ScheduleMetadata(null, false, false, automatic: true);
     }
 
     internal async Task<JsonObject> RescanAsync()
     {
-        if (!await RequestScan().Task)
+        if (await RequestScan() == ScanOutcome.Failed)
             throw new ApiError(503, "Mounted scan failed; previous index preserved. See scan status.");
+        return Status();
+    }
+
+    internal async Task<JsonObject> CancelScanAsync()
+    {
+        Task? pending;
+        lock (_work)
+        {
+            _ = Sources;
+            _scan?.Cancellation.Cancel();
+            pending = _scan?.Completion.Task;
+        }
+        if (pending != null) await pending;
         return Status();
     }
 
     internal async Task RefreshEsdeOverlayAsync(CancellationToken ct)
     {
-        if (!await RequestScan(afterCurrent: true).Task.WaitAsync(ct))
+        if (await RequestScan(afterCurrent: true).WaitAsync(ct) != ScanOutcome.Scanned)
             throw new ApiError(503, "Mounted scan failed; previous index preserved. See scan status.");
     }
 
@@ -207,8 +270,10 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         _ = Sources;
         if ((automatic == null && seconds == null) || seconds is < 0 or > 86400)
             throw new ApiError(400, "Invalid mounted library settings");
-        LoadSettings();
-        lock (_work)
+        if (seconds == 0) automatic ??= false;
+        LoadSettings(_stopping);
+        // A write can wait behind reconciliation. Keep cancellation available in the meantime.
+        lock (_settingsWrite)
         {
             using var connection = Db.Open();
             _settings = connection.QuerySingle<MountedLibrarySettingRow>("""
@@ -217,8 +282,10 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
                     scan_interval_seconds = coalesce(@Seconds, scan_interval_seconds), updated_at = @Now
                 WHERE id = 1 RETURNING *
                 """, new { Automatic = automatic, Seconds = seconds, Now = Api.Now() });
-            if (_reschedule.CurrentCount == 0) _reschedule.Release();
         }
+        if (seconds != null)
+            lock (_work)
+                if (_reschedule.CurrentCount == 0) _reschedule.Release();
         ScheduleMetadata(null, false, false, automatic: true);
         return Status();
     }
@@ -268,6 +335,7 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
             ["automaticMetadataEnabled"] = settings.AutomaticMetadata && Options.SharedRomMetadataEnabled,
             ["metadata"] = MetadataProgress()
         };
+        if (scan.Running && scan.Restoring) status["restoring"] = true;
         if (scan.Error != null) status["error"] = scan.Error;
         if (scan.Started != null) status["lastScanStartedAt"] = scan.Started;
         if (scan.Finished != null) status["lastScanFinishedAt"] = scan.Finished;

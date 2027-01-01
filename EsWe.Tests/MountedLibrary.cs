@@ -17,6 +17,10 @@ public sealed class MountedLibrary
         await http.Error("GET", "mounted-library/hidden", 404, disabled);
         await http.Error("PATCH", "mounted-library", 404, disabled, new { automaticMetadata = true });
         await http.Error("POST", "mounted-library", 404, disabled);
+        using var other = site.Client("other");
+        await other.Error("PATCH", "mounted-library", 404, disabled, new { scanIntervalSeconds = 1 });
+        await other.Error("POST", "mounted-library", 404, disabled);
+        await other.Error("POST", "mounted-library/cancel", 404, disabled);
         await http.Error("POST", "mounted-library/hidden/missing/restore", 404, disabled);
         var rom = "roms/" + (await http.UploadRom()).Text("id");
         const string mountedOnly = "This metadata endpoint requires a mounted ROM";
@@ -26,19 +30,162 @@ public sealed class MountedLibrary
             new { name = "Pulse" });
     }
 
+    [Theory]
+    [InlineData(null, null, 0)]
+    [InlineData("173", null, 173)]
+    [InlineData("173", "300", 300)]
+    public async Task FreshLibrarySeedsManualScansUnlessProvisioned(string? legacy, string? configured, int expected)
+    {
+        await using var site = new TestSite(legacy: false, mounted: true);
+        site.Settings.Remove("SHARED_ROM_SCAN_INTERVAL");
+        site.Settings.Remove("SHARED_ROM_METADATA_ENABLED");
+        if (legacy != null) site.Settings["SHARED_ROM_SCAN_INTERVAL"] = legacy;
+        if (configured != null) site.EsWeSettings["SharedRomScanInterval"] = configured;
+        site.Source("bios/Odyssey2/O2ROM.BIN", [1]);
+        await site.StartAsync();
+        using var admin = site.Client(null);
+        await admin.Api("POST", "auth/register", Form(("username", "Admin"), ("password", "fixture")));
+        var startup = await WaitForStatusAsync(admin, status => status.TryGetProperty("lastSuccessfulScanAt", out _));
+        Assert.Equal(1, startup.GetProperty("biosCount").GetInt32());
+        Assert.True(startup.GetProperty("networkAllowed").GetBoolean());
+        startup.GetProperty("settings").Is(new { automaticMetadata = expected > 0, scanIntervalSeconds = expected });
+        Assert.Equal(expected > 0, startup.GetProperty("automaticMetadataEnabled").GetBoolean());
+        Assert.Equal((long)expected, site.Sql("SELECT scan_interval_seconds FROM mounted_library_settings WHERE id=1"));
+    }
+
+    private static async Task<JsonElement> WaitForStatusAsync(HttpClient http, Func<JsonElement, bool> ready)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            var status = await http.Get("mounted-library");
+            if (ready(status)) return status;
+            await Task.Delay(25, timeout.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData("shared")]
+    [InlineData("other")]
+    public async Task OnlyAdminsCanRescanOrChangeTheInterval(string account)
+    {
+        await using var site = new TestSite(mounted: true);
+        var startup = await site.StartIndexedAsync();
+        site.Source("roms/nes/New.nes", [1]);
+        using var reader = site.Client(account);
+        await reader.Error("POST", "mounted-library", 403, "Forbidden");
+        await reader.Error("POST", "mounted-library/cancel", 403, "Forbidden");
+        await reader.Error("PATCH", "mounted-library", 403, "Forbidden", new { scanIntervalSeconds = 1 });
+        await reader.Error("PATCH", "mounted-library", 403, "Forbidden",
+            new { automaticMetadata = true, scanIntervalSeconds = 1 });
+        (await reader.Get("mounted-library")).Is(startup);
+        var metadata = await reader.Api("PATCH", "mounted-library", new { automaticMetadata = true });
+        metadata.GetProperty("settings").Is(new { automaticMetadata = true, scanIntervalSeconds = 0 });
+        Assert.False(metadata.GetProperty("automaticMetadataEnabled").GetBoolean());
+        using var admin = site.Client();
+        var manual = await admin.Api("POST", "mounted-library");
+        Assert.Equal(1, manual.GetProperty("indexed").GetInt32());
+        Assert.Equal("New.nes", (await reader.Get("roms")).GetProperty("roms").Single().Text("fileName"));
+    }
+
+    [Fact]
+    public async Task DisablingTheTimerWhileItsDeadlinePassesStopsRescansAndSurvivesRestart()
+    {
+        await using var site = new TestSite(mounted: true);
+        await site.StartIndexedAsync();
+        using var admin = site.Client();
+        site.Source("roms/nes/Scheduled.nes", [1]);
+        var enabled = await admin.Api("PATCH", "mounted-library", new { automaticMetadata = true, scanIntervalSeconds = 1 });
+        enabled.GetProperty("settings").Is(new { automaticMetadata = true, scanIntervalSeconds = 1 });
+        var timed = await WaitForStatusAsync(admin, status =>
+            !status.GetProperty("running").GetBoolean() && status.GetProperty("indexed").GetInt32() == 1);
+
+        // Hold the settings write across the next deadline so the worker must discard a stale timeout.
+        using var db = site.CreateConnection();
+        db.Open();
+        using var barrier = db.BeginTransaction(deferred: false);
+        var disable = admin.Api("PATCH", "mounted-library", new { scanIntervalSeconds = 0 });
+        await Task.Delay(1300);
+        Assert.False(disable.IsCompleted);
+        barrier.Rollback();
+        var disabled = await disable;
+        disabled.GetProperty("settings").Is(new { automaticMetadata = false, scanIntervalSeconds = 0 });
+        site.Source("roms/nes/Restart.nes", [2]);
+        await Task.Delay(1300);
+        var idle = await admin.Get("mounted-library");
+        Assert.Equal(timed.Text("lastScanStartedAt"), idle.Text("lastScanStartedAt"));
+        Assert.Equal(1, idle.GetProperty("indexed").GetInt32());
+
+        await site.StopAsync();
+        site.EsWeSettings["SharedRomScanInterval"] = "300";
+        var restarted = await site.StartIndexedAsync();
+        restarted.GetProperty("settings").Is(disabled.GetProperty("settings"));
+        Assert.Equal(1, restarted.GetProperty("indexed").GetInt32());
+        using var owner = site.Client();
+        var refreshed = await owner.Api("POST", "mounted-library");
+        Assert.Equal(2, refreshed.GetProperty("indexed").GetInt32());
+        var explicitChoice = new { automaticMetadata = true, scanIntervalSeconds = 0 };
+        (await owner.Api("PATCH", "mounted-library", explicitChoice)).GetProperty("settings").Is(explicitChoice);
+    }
+
+    [Fact]
+    public async Task CancelingAScanWaitingForSQLitePreservesTheIndexAndReleasesCoalescedRequests()
+    {
+        await using var site = new TestSite(mounted: true);
+        site.Source("roms/nes/Original.nes", [1]);
+        var initial = await site.StartIndexedAsync();
+        using var admin = site.Client();
+        using var other = site.Client("other");
+        var original = await other.Get("roms");
+        await admin.Api("PATCH", "mounted-library", new { automaticMetadata = true, scanIntervalSeconds = 300 });
+        site.Source("roms/nes/New.nes", [2]);
+        site.Source("bios/Odyssey2/O2ROM.BIN", [3]);
+        using var db = site.CreateConnection();
+        db.Open();
+        using var barrier = db.BeginTransaction(deferred: false);
+        var manual = admin.Api("POST", "mounted-library");
+        var running = await WaitForStatusAsync(admin, status => status.GetProperty("running").GetBoolean());
+        var joined = admin.Api("POST", "mounted-library");
+        await other.Error("POST", "mounted-library/cancel", 403, "Forbidden");
+        var disable = admin.Api("PATCH", "mounted-library", new { scanIntervalSeconds = 0 });
+        await Task.Delay(100);
+        Assert.False(disable.IsCompleted);
+        Assert.True((await other.Get("mounted-library")).GetProperty("running").GetBoolean());
+        var canceled = await admin.Api("POST", "mounted-library/cancel").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(canceled.GetProperty("running").GetBoolean());
+        Assert.False(canceled.TryGetProperty("error", out _));
+        Assert.Equal(initial.Text("lastSuccessfulScanAt"), canceled.Text("lastSuccessfulScanAt"));
+        Assert.True(canceled.Timestamp("lastScanFinishedAt") >= running.Timestamp("lastScanStartedAt"));
+        Assert.Equal(0, canceled.GetProperty("biosCount").GetInt32());
+        (await manual).Is(canceled);
+        (await joined).Is(canceled);
+        (await admin.Api("POST", "mounted-library/cancel")).Is(canceled);
+        (await other.Get("roms")).Is(original);
+
+        barrier.Rollback();
+        (await disable).GetProperty("settings").Is(new { automaticMetadata = false, scanIntervalSeconds = 0 });
+        var retry = await admin.Api("POST", "mounted-library");
+        Assert.Equal(2, retry.GetProperty("indexed").GetInt32());
+        Assert.Equal(1, retry.GetProperty("biosCount").GetInt32());
+        site.Source("roms/nes/Scheduled.nes", [4]);
+        await admin.Api("PATCH", "mounted-library", new { scanIntervalSeconds = 1 });
+        await WaitForStatusAsync(admin, status => status.GetProperty("indexed").GetInt32() == 3);
+    }
+
     private static async Task<JsonElement> SeedIndexAsync(TestSite site)
     {
         site.Source("roms/nes/Existing.nes", Cartridge());
         await site.StartIndexedAsync();
         using var owner = site.Client();
         var original = (await owner.Get("roms")).GetProperty("roms").Single();
+        await owner.Api("PATCH", "mounted-library", new { scanIntervalSeconds = 300 });
         await site.StopAsync();
         site.Source("roms/nes/New.nes", [2]);
         return original;
     }
 
     [Fact]
-    public async Task KestrelServesLoginAndExistingIndexWhileInitialScanIsBlockedEvenWithIntervalZero()
+    public async Task KestrelServesLoginAndExistingIndexWhileScheduledStartupScanIsBlocked()
     {
         await using var site = new TestSite(mounted: true);
         var original = await SeedIndexAsync(site);
@@ -56,7 +203,7 @@ public sealed class MountedLibrary
         using var barrier = db.BeginTransaction(deferred: false);
         await site.StartAsync();
         var running = await site.WaitForInitialScanAsync(running: true);
-        running.GetProperty("settings").Is(new { automaticMetadata = true, scanIntervalSeconds = 0 });
+        running.GetProperty("settings").Is(new { automaticMetadata = true, scanIntervalSeconds = 300 });
         Assert.False(running.GetProperty("automaticMetadataEnabled").GetBoolean());
         Assert.False(running.TryGetProperty("lastScanFinishedAt", out _));
         Assert.Equal(1, running.GetProperty("indexed").GetInt32());
@@ -180,8 +327,8 @@ public sealed class MountedLibrary
         await owner.Invalid("PATCH", "mounted-library", new { scanIntervalSeconds = 86401 }, "scanIntervalSeconds");
         await owner.Invalid("PATCH", "mounted-library", new { automaticMetadata = "yes" }, "automaticMetadata");
         await owner.Invalid("PATCH", "mounted-library", new { extra = 5 });
-        var settings = new { automaticMetadata = true, scanIntervalSeconds = 173 };
-        var changed = await guest.Api("PATCH", "mounted-library", settings);
+        var settings = new { automaticMetadata = true, scanIntervalSeconds = 300 };
+        var changed = await owner.Api("PATCH", "mounted-library", settings);
         changed.GetProperty("settings").Is(settings);
         Assert.False(changed.GetProperty("networkAllowed").GetBoolean());
         Assert.False(changed.GetProperty("automaticMetadataEnabled").GetBoolean());

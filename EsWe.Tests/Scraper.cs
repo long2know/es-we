@@ -158,7 +158,7 @@ public sealed class Scraper
         await using var site = Online(provider, certificate.RawData);
         site.EsWeSettings["ScraperRegion"] = "eu";
         site.EsWeSettings["ScraperLanguage"] = "fr";
-        site.Source("roms/Famicom/Private/Untitled.zip", Zip("Nested/Valid.nes"));
+        site.Source("roms/Famicom/Private/Untitled.zip", Zip("./Nested/Valid.nes"));
         site.Source("roms/Famicom/Other.nes", Cartridge());
         site.Source("gamelists/Famicom/gamelist.xml",
             "<gameList><game><path>./Private/Untitled.zip</path><name>Local</name></game></gameList>"u8.ToArray());

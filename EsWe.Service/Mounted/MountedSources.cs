@@ -99,7 +99,7 @@ internal sealed record MountedRoot(string Directory, string Identity)
         AssertAvailable();
         var path = relative.Length == 0 ? Directory : PathFor(relative);
         var before = MountedFs.Stat(path);
-        foreach (var (name, stat) in MountedFs.ListDirectory(path))
+        foreach (var (name, stat) in MountedFs.ListDirectory(path, ct))
         {
             ct.ThrowIfCancellationRequested();
             if (stat.IsLink || (relative.Length == 0 && systemsOnly &&

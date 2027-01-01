@@ -1,7 +1,9 @@
+import { useAtomValue } from 'jotai'
 import useSWR from 'swr'
 import { client, parseResponse } from '#@/api/client.ts'
 import type { MountedLibraryStatus } from '#@/constants/mounted-library.ts'
 import { useGlobalLoaderData } from '#@/pages/hooks/use-global-loader-data.ts'
+import { manualScanAtom } from '../atoms.ts'
 import { useIsDemo } from './use-demo.ts'
 
 const mountedLibraryKey = { endpoint: 'mounted-library', method: 'get' }
@@ -20,13 +22,16 @@ function scanTimestamp(status?: MountedLibraryStatus) {
 
 export function useMountedLibrary({ poll }: Readonly<{ poll?: 'scan' | 'metadata' }> = {}) {
   const { env, mountedLibrary } = useGlobalLoaderData()
+  const manualScan = useAtomValue(manualScanAtom)
   const isDemo = useIsDemo()
   const enabled = !isDemo && env.RETROASSEMBLY_RUN_TIME_ENABLE_SHARED_ROM_LIBRARY === 'true'
   const fallbackData = enabled ? mountedLibrary : undefined
 
   // A navigation can return a newer scan than the account's shared SWR cache.
   function latestStatus(cached?: MountedLibraryStatus) {
-    return !cached || scanTimestamp(fallbackData) > scanTimestamp(cached) ? fallbackData : cached
+    const status = !cached || scanTimestamp(fallbackData) > scanTimestamp(cached) ? fallbackData : cached
+    // The manual POST waits for completion. A GET can still report idle before the server starts it.
+    return status && manualScan ? { ...status, running: true, error: undefined } : status
   }
 
   function refreshInterval(cached?: MountedLibraryStatus) {

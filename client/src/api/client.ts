@@ -112,6 +112,7 @@ export const client = {
     $patch: patch<MountedLibraryStatus, Json<Partial<MountedLibrarySettings>>>(mountedPath),
     $post: post<MountedLibraryStatus>(mountedPath),
     artwork: { $post: post<MountedLibraryStatus, Json<MetadataScope>>(`${mountedPath}/artwork`) },
+    cancel: { $post: post<MountedLibraryStatus>(`${mountedPath}/cancel`) },
     hidden: {
       $get: get<HiddenMountedGame[]>(`${mountedPath}/hidden`),
       ':id': { restore: { $post: post<{ id: string }, ById>(`${mountedPath}/hidden/:id/restore`) } },

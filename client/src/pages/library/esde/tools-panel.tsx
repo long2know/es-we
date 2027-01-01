@@ -104,7 +104,9 @@ export function ToolsPanel({ platform, rom, userId, networkAllowed }: Readonly<T
               </Callout.Root>
             ) : scraping && !configured ? (
               <Callout.Root color='amber' role='status'>
-                <Callout.Text>{t('esde.tools.setup', 'Configure this provider in Settings before scraping.')}</Callout.Text>
+                <Callout.Text>
+                  {t('esde.tools.setup', 'Configure this provider in Settings before scraping.')} {t('esde.tools.requirements')}
+                </Callout.Text>
               </Callout.Root>
             ) : null}
             {refreshFailed ? (

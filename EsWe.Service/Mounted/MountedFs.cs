@@ -169,13 +169,18 @@ internal static class MountedFs
         using var handle = OpenDirectory(absolutePath);
     }
 
-    internal static (string Name, MountedStat Stat)[] ListDirectory(string absolutePath)
+    internal static (string Name, MountedStat Stat)[] ListDirectory(string absolutePath, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         using var handle = OpenDirectory(absolutePath);
         var before = Stat(handle);
         var directory = $"/proc/self/fd/{handle.DangerousGetHandle().ToInt32()}";
         var entries = Directory.EnumerateFileSystemEntries(directory)
-            .Select(path => (Name: Path.GetFileName(path), Stat: Stat(path)))
+            .Select(path =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return (Name: Path.GetFileName(path), Stat: Stat(path));
+            })
             .OrderBy(entry => entry.Name, NameOrder)
             .ToArray();
         if (Stat(handle) != before)

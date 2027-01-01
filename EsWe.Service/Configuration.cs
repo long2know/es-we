@@ -23,7 +23,7 @@ public sealed class EsWeOptions
     public string SharedBiosDirectory { get; set; } = "";
     public string EsdeGamelistsDirectory { get; set; } = "";
     public string EsdeMediaDirectory { get; set; } = "";
-    public int SharedRomScanInterval { get; set; } = 300;
+    public int SharedRomScanInterval { get; set; }
     public bool SharedRomMetadataEnabled { get; set; } = true;
     public string MsleuthHost { get; set; } = "https://msleuth.arianrhodsandlot.workers.dev/";
     public string MsleuthFallbackHost { get; set; } = "https://msleuth.fly.dev/";
