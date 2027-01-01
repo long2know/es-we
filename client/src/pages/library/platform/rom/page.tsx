@@ -25,7 +25,7 @@ import { RomCollectionsDialog } from './components/rom-collections-dialog.tsx'
 export default function RomPage() {
   const { rom } = useLoaderData<typeof loader>()
   const direct = useDirectGameLaunch(useBrowseKey(), rom.id)
-  return direct ? <DirectPlayer /> : <ClassicRomPage />
+  return direct ? <DirectPlayer startFresh={direct.startFresh} /> : <ClassicRomPage />
 }
 
 function ClassicRomPage() {

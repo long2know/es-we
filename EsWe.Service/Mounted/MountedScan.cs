@@ -13,13 +13,16 @@ internal sealed partial class MountedLibrary
         internal string FileName => Relative[(Relative.IndexOf('/') + 1)..];
     }
 
+    private sealed record ScanProgress(string Phase, int? Processed = null, int? Total = null);
+
     private sealed record ScanSnapshot
     {
         internal BiosIndex Bios { get; init; } = new();
         internal EsdeIndex? Esde { get; init; }
         internal Dictionary<string, bool> FloppyZips { get; init; } = [];
         internal string[] Warnings { get; init; } = [];
-        internal bool Running { get; init; }
+        internal ScanProgress? Progress { get; init; }
+        internal bool Running => Progress != null;
         internal bool Restoring { get; init; }
         internal string? Error { get; init; }
         internal string? Started { get; init; }
@@ -28,6 +31,11 @@ internal sealed partial class MountedLibrary
     }
 
     private volatile ScanSnapshot _snapshot = new();
+
+    private void ReportScanProgress(string phase, int? processed = null, int? total = null)
+    {
+        lock (_work) _snapshot = _snapshot with { Progress = new(phase, processed, total) };
+    }
 
     private static JsonObject NewSource(string relative, string revision, string metadata) => new()
     {
@@ -61,28 +69,38 @@ internal sealed partial class MountedLibrary
         return discovered;
     }
 
-    private ScanSnapshot PerformScan(MountedSources roots, CancellationToken ct)
+    private EsdeIndex ScanEsde(IEnumerable<(string FileId, string Platform, JsonObject Source)> games, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var discovered = DiscoverRoms(roots.Roms, AutomaticMetadataEnabled ? "pending" : "disabled", ct);
-        var zips = InspectPlaylists(roots.Roms, discovered, _snapshot.FloppyZips, ct);
-        ct.ThrowIfCancellationRequested();
+        ReportScanProgress("media");
         var esde = new EsdeIndex(Options);
         _overlayWrites.Wait(ct);
         try
         {
-            esde.Scan(discovered.Select(pair => (pair.Key, pair.Value.Platform, pair.Value.Source)), ct);
+            esde.Scan(games, ct, (processed, total) => ReportScanProgress("media", processed, total));
+            return esde;
         }
         finally
         {
             _overlayWrites.Release();
         }
+    }
+
+    private ScanSnapshot PerformScan(MountedSources roots, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ReportScanProgress("roms");
+        var discovered = DiscoverRoms(roots.Roms, AutomaticMetadataEnabled ? "pending" : "disabled", ct);
+        ReportScanProgress("playlists");
+        var zips = InspectPlaylists(roots.Roms, discovered, _snapshot.FloppyZips, ct);
+        var esde = ScanEsde(discovered.Select(pair => (pair.Key, pair.Value.Platform, pair.Value.Source)), ct);
         foreach (var item in discovered.Values)
         {
             ct.ThrowIfCancellationRequested();
             if (esde.Lookup(item.Relative) is { } local) item.Source["esde"] = local;
         }
         var warnings = new List<string>(esde.Warnings);
+        ReportScanProgress("bios");
         var bios = DiscoverBios(roots.Bios, warnings, ct);
         var next = new ScanSnapshot
         {
@@ -92,6 +110,7 @@ internal sealed partial class MountedLibrary
             Started = _snapshot.Started,
             Warnings = warnings.Take(100).ToArray()
         };
+        ReportScanProgress("saving");
         Reconcile(roots, discovered, ct);
         var finished = ScanTime();
         return next with { Success = finished, Finished = finished };

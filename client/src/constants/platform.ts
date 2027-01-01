@@ -263,8 +263,8 @@ const basePlatformMap = {
     displayNameI18nKey: 'platform.gameGear',
     fileExtensions: ['.gg', '.zip'],
     info: {
-      developer: 'Nintendo',
-      manufacturer: 'Nintendo',
+      developer: 'Sega',
+      manufacturer: 'Sega',
       notesI18nKey: 'platform.gameGearNote',
       releaseDate: '1990-10-06T00:00:00-07:00',
     },
@@ -437,8 +437,8 @@ const basePlatformMap = {
     displayNameI18nKey: 'platform.sega32x',
     fileExtensions: ['.32x', '.zip'],
     info: {
-      developer: 'Nintendo',
-      manufacturer: 'Nintendo',
+      developer: 'Sega',
+      manufacturer: 'Sega',
       notesI18nKey: 'platform.sega32xNote',
       releaseDate: '1994-06-01T00:00:00-07:00',
     },

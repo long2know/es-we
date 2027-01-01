@@ -50,18 +50,11 @@ internal sealed partial class MountedLibrary
         // A later invalid row can still force discovery. Only queue rescans once validation has finished.
         if (saved.Count == 0 || !BeginRestore()) return null;
 
-        var esde = new EsdeIndex(Options);
-        _overlayWrites.Wait(ct);
-        try
-        {
-            esde.Scan(saved.Select(item => (item.Rom.FileId, item.Rom.Platform, item.Source)), ct);
-        }
-        finally
-        {
-            _overlayWrites.Release();
-        }
+        var esde = ScanEsde(saved.Select(item => (item.Rom.FileId, item.Rom.Platform, item.Source)), ct);
         var warnings = new List<string>(esde.Warnings);
+        ReportScanProgress("bios");
         var bios = DiscoverBios(roots.Bios, warnings, ct);
+        ReportScanProgress("saving");
         var changes = new List<(RomRow Rom, string NextSource)>();
         foreach (var (rom, source) in saved)
         {

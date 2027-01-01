@@ -4,9 +4,10 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from '@
 import { DateTime } from 'luxon'
 import type { ScraperMatches, ScraperProvider } from '../src/api/esde.ts'
 import type { MountedLibrarySettings, Rom } from '../src/api/models.ts'
+import type { MountedLibraryStatus } from '../src/constants/mounted-library.ts'
 import { checkExport, checkMounted, file, getGame, json, mediaFile, mounted, publicContent, scraper } from './esde/artifacts.ts'
 import { credentials, selectedCover, sourceCover, video } from './esde/fixture.ts'
-import { installPad, pressPad } from './esde/gamepad.ts'
+import { installPad, nintendoPad, pressPad } from './esde/gamepad.ts'
 
 const fixture = process.env.ESWE_ESDE_FIXTURE
 test.skip(!fixture, 'Requires the disposable mounts and private HTTPS providers from tests/esde/docker.sh')
@@ -36,20 +37,47 @@ async function indexed(api: APIRequestContext, networkAllowed: boolean, settings
   })
 }
 
+async function expectScanProgress(container: Locator, activity: 'scan' | 'restore') {
+  const progress = container.getByTestId('mounted-scan-progress')
+  const bar = progress.getByRole('progressbar')
+  await expect(progress).toContainText('Library ready')
+  await expect(progress.getByRole('timer')).toHaveText(/\d+:\d{2}/u)
+  await expect(bar).toBeVisible()
+  if (activity === 'restore') {
+    await expect(progress).toHaveAttribute('data-phase', 'media')
+    await expect(progress).toContainText('Systems: 3 / 10')
+    await expect(bar).toHaveAccessibleName('Loading media')
+    await expect(bar).toHaveAttribute('aria-valuenow', '3')
+    await expect(bar).toHaveAttribute('aria-valuemax', '10')
+  } else {
+    await expect(progress).toHaveAttribute('data-phase', 'roms')
+    await expect(bar).toHaveAccessibleName('Reading ROMs')
+    await expect(bar).toHaveAttribute('aria-valuetext', '2')
+    await expect(bar).not.toHaveAttribute('aria-valuenow')
+  }
+}
+
 async function scanSettings(page: Page, activity?: 'scan' | 'restore') {
   if (activity) await showRunningScan(page, activity === 'restore')
   const progress = activity === 'restore' ? 'Loading local media and BIOS…' : 'Scanning ROM folders…'
   await page.goto('library')
   await page.getByTestId('esde-toggle').click()
   await expect(page.getByTestId('esde-carousel')).toBeVisible()
-  if (activity) await expect(page.getByTestId('mounted-scan-status')).toContainText(progress)
+  if (activity) {
+    const banner = page.getByTestId('mounted-scan-status')
+    await expect(banner).toContainText(progress)
+    await expectScanProgress(banner, activity)
+  }
   await page.getByTestId('esde-settings').click()
   const dialog = page.getByRole('dialog')
   if (activity) await expect(dialog.getByText(progress)).toBeVisible()
   await dialog.getByRole('tab', { name: 'ROM / Metadata' }).click()
   const status = dialog.getByTestId('mounted-library-status')
   await expect(status).toContainText('Indexed: 3')
-  if (activity) await expect(status).toContainText(progress)
+  if (activity) {
+    await expect(status).toContainText(progress)
+    await expectScanProgress(status, activity)
+  }
   return {
     status,
     scan: dialog.getByRole('button', { name: 'Scan ROM folders' }),
@@ -88,6 +116,8 @@ async function scheduleScans(page: Page) {
       await expect(page.getByRole('dialog')).toHaveCount(0)
       await expect(banner).toBeVisible()
       await expect(banner).toContainText('Scanning ROM folders…')
+      await expect(banner.getByRole('timer')).toHaveCount(0)
+      await expect(banner.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
       await page.getByTestId('esde-settings').click()
       await page.getByRole('dialog').getByRole('tab', { name: 'ROM / Metadata' }).click()
       await expect(cancel).toBeEnabled()
@@ -119,6 +149,7 @@ async function showRunningScan(page: Page, restoring: boolean) {
       status.running = true
       status.restoring = restoring
       status.lastScanStartedAt = status.lastScanFinishedAt
+      status.scanProgress = restoring ? { phase: 'media', processed: 3, total: 10 } : { phase: 'roms', processed: 2 }
     }
     await route.fulfill({ response, json: status })
   })
@@ -166,9 +197,48 @@ test('offline setup, write-only credentials and admin guards @provision', async 
   for (const control of [scan, cancel, interval, save, stop]) await expect(control).toHaveCount(0)
 })
 
+test('carousel Recent is private even when both accounts can find the same mounted game @provision', async ({ page }) => {
+  const dialog = page.getByTestId('esde-search-dialog')
+  const input = dialog.getByTestId('esde-search-input')
+  const rows = dialog.getByTestId('esde-search-result')
+  const status = dialog.getByTestId('esde-search-status')
+  async function openRecent(count: number) {
+    await page.goto('library')
+    await page.getByTestId('esde-toggle').click()
+    await expect(page.locator('[data-testid=esde-system][aria-current=true]')).toBeFocused()
+    await page.keyboard.press('/')
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('')
+    await expect(status).toHaveText(`Recent · ${count}`)
+  }
+
+  await account(page.request, 'login', 'Reader')
+  const shared = await getGame(page.request)
+  await json(await page.request.post('api/v1/launch_records', { form: { core: 'fceumm', rom: shared.id } }))
+  await openRecent(1)
+  await expect(rows).toHaveAttribute('data-rom-id', shared.id)
+  await expect(rows).toContainText('Amber Station')
+
+  await page.context().clearCookies()
+  await account(page.request, 'login')
+  await openRecent(0)
+  await expect(dialog.getByTestId('esde-search-empty')).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  await input.fill('Amber')
+  await expect(rows).toHaveAttribute('data-rom-id', shared.id)
+  await input.fill('ZXQ991')
+  await expect(dialog.getByTestId('esde-search-empty')).toHaveText('No games found. Try another search.')
+  await expect(rows).toHaveCount(0)
+  await dialog.getByTestId('esde-search-clear').click()
+  await expect(status).toHaveText('Recent · 0')
+  await expect(dialog.getByTestId('esde-search-empty')).toBeVisible()
+  await expect(rows).toHaveCount(0)
+})
+
 test('an admin can turn off a persisted schedule and cancel a running scan after restart @scrape', async ({ page }) => {
   await account(page.request, 'login')
   await indexed(page.request, true, recurring)
+  await page.setViewportSize({ width: 390, height: 844 })
   const { status, scan, interval, cancel, stop } = await scanSettings(page, 'scan')
   const automatic = page.getByRole('switch', { name: 'Automatic metadata and cover downloads' })
   await expect(status).toHaveAttribute('aria-busy', 'true')
@@ -187,6 +257,7 @@ test('an admin can turn off a persisted schedule and cancel a running scan after
   const cancelled = await mountedAction(cancel, 'POST', `${mounted}/cancel`)
   expect(await json(cancelled)).toMatchObject({ running: false, settings: manualOnly })
   await expect(status).toHaveAttribute('aria-busy', 'false')
+  await expect(status.getByTestId('mounted-scan-progress')).toHaveCount(0)
   await expect(cancel).toHaveCount(0)
   await expect(scan).toBeEnabled()
 })
@@ -213,8 +284,13 @@ test('unconfigured scrapers explain provider requirements in Match and Settings 
 
 async function checkGamelistLayout(page: Page) {
   const stage = page.getByTestId('esde-gamelist')
+  const hints = page.locator('.esde-hints > span')
   for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, page.viewportSize()!]) {
     await page.setViewportSize(size)
+    for (const [index, action] of ['A Play', 'B Back', 'Start Menu'].entries()) {
+      await expect(hints.nth(index)).toHaveText(action)
+      await expect(hints.nth(index)).toBeInViewport({ ratio: 1 })
+    }
     const [list, preview] = await Promise.all([
       stage.locator('.esde-list').boundingBox(), stage.locator('.esde-preview').boundingBox(),
     ])
@@ -240,6 +316,7 @@ async function browse(page: Page, game: Rom) {
   await expect(system).toBeFocused()
   const hint = page.locator('.esde-hints > span').first()
   await expect(hint).toHaveText('A Confirm')
+  await expect(hint.locator('kbd')).toHaveAttribute('data-button', String(nintendoPad.confirm))
   const first = await system.getAttribute('data-platform')
   await page.keyboard.press('ArrowRight')
   await expect(system).toHaveAttribute('data-platform', first === 'nes' ? 'gb' : 'nes')
@@ -248,12 +325,12 @@ async function browse(page: Page, game: Rom) {
   await expect(system).toBeFocused()
   if (first !== 'nes') await page.keyboard.press('ArrowRight')
   await expect(system).toHaveAttribute('data-platform', 'nes')
-  await pressPad(page, 0)
+  await pressPad(page, nintendoPad.confirm)
   await expect(page).toHaveURL('library/platform/nes')
 
   const current = page.locator('[data-testid=esde-game][aria-current=true]')
   await expect(page.getByTestId('esde-game')).toHaveCount(2)
-  await expect(hint).toHaveText('A Start')
+  await expect(hint).toHaveText('A Play')
   await expect(current).toHaveText(/Amber Station|Zinc Harbor/u)
   if (await current.getAttribute('data-rom-id') !== game.id) await page.keyboard.press('ArrowDown')
   await expect(current).toContainText('Amber Station')
@@ -275,13 +352,13 @@ async function browse(page: Page, game: Rom) {
       await expect(page.getByTestId('esde-gamelist').locator('img.esde-image').first()).toBeVisible()
     }
   }
-  await pressPad(page, 1)
+  await pressPad(page, nintendoPad.back)
   await expect(system).toHaveAttribute('data-platform', 'nes')
   await page.keyboard.press('Enter')
   await expect(current).toHaveAttribute('data-rom-id', game.id)
   await pressPad(page, 9)
   await expect(page.getByTestId('esde-tools')).toBeFocused()
-  await pressPad(page, 0)
+  await pressPad(page, nintendoPad.confirm)
   await expect(page.getByTestId('scraper-search')).toBeEnabled()
 }
 
@@ -349,7 +426,7 @@ async function interactiveMatch(page: Page, rom: Rom) {
     expect(await (await page.request.get(path)).body()).toEqual(expected)
     if (kind === 'videos') {
       await preview.focus()
-      await pressPad(page, 0)
+      await pressPad(page, nintendoPad.confirm)
       await playing(preview)
     } else {
       await expect.poll(() => preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(8)
@@ -505,7 +582,7 @@ test('controller browsing, interactive match and recovery from an unavailable co
     expect(new URL(page.url()).searchParams.get('rom_id')).toBe(rom.id)
     await expect(page.getByTestId('esde-player').getByRole('alert')).toBeVisible()
     await expect(page.locator('.library-layout, .launch-button, canvas#canvas')).toHaveCount(0)
-    await pressPad(page, 1)
+    await pressPad(page, nintendoPad.back)
     await expect(page).toHaveURL('library/platform/nes')
     await expect(current).toHaveAttribute('data-rom-id', rom.id)
     await expect(current).toBeFocused()
@@ -540,6 +617,84 @@ test('fill gaps across the system and download the desktop changes @batch', asyn
     await checkExport(page, await readFile(await download.path()))
   })
 })
+
+for (const view of ['detailed', 'grid']) {
+  test(`${view} recovers local media after startup without changing the selected game @restart`, async ({ baseURL, page }) => {
+    await account(page.request, 'login')
+    await indexed(page.request, false, manualOnly)
+    const game = await getGame(page.request)
+    const cover = new URL(mediaFile(game, 'covers'), baseURL).href
+    const still = new URL(mediaFile(game, 'screenshots'), baseURL).href
+    const clip = new URL(mediaFile(game, 'videos'), baseURL).href
+    const attempts: string[] = []
+    const recovered: string[] = []
+    let restoring = true
+    function duringRestore(status: MountedLibraryStatus) {
+      return {
+        ...status, running: true, restoring: true, lastSuccessfulScanAt: undefined, lastScanFinishedAt: undefined,
+        scanProgress: { phase: 'media', processed: 0, total: 2 },
+      }
+    }
+    const loader = '**/library/platform/nes.data'
+    await page.route(loader, async route => {
+      const response = await route.fetch()
+      const data = await json(response)
+      if (restoring) data.mountedLibrary = duringRestore(data.mountedLibrary)
+      await route.fulfill({ response, json: data })
+    })
+    await page.route(`**/${mounted}`, async route => {
+      const response = await route.fetch()
+      const status = await json(response)
+      await route.fulfill({ response, json: restoring ? duringRestore(status) : status })
+    })
+    for (const src of [cover, still, clip]) {
+      await page.route(src, async route => {
+        if (restoring) {
+          attempts.push(src)
+          await route.fulfill({ status: 404, headers: { 'cache-control': 'private, no-store' } })
+        } else {
+          recovered.push(src)
+          await route.continue()
+        }
+      })
+    }
+
+    await page.goto('library/platform/nes')
+    await page.getByTestId('esde-toggle').click()
+    const stage = page.getByTestId('esde-gamelist')
+    await expect(stage).toHaveAttribute('data-view', 'detailed')
+    if (view === 'grid') {
+      await page.keyboard.press('v')
+      await page.keyboard.press('v')
+    }
+    await expect(stage).toHaveAttribute('data-view', view)
+    const current = stage.locator('[data-testid=esde-game][aria-current=true]')
+    await expect(current).toHaveAttribute('data-rom-id', game.id)
+    await expect(page.getByTestId('mounted-scan-status')).toBeVisible()
+    await expect.poll(() => attempts).toContain(view === 'grid' ? cover : clip)
+    const artwork = view === 'grid' ? current.locator('.esde-cover') : stage.locator('.esde-artwork')
+    await expect(artwork.locator('video')).toHaveCount(0)
+    const list = await stage.locator('.esde-list').evaluateHandle(element => element)
+    const top = await list.evaluate(element => element.scrollTop)
+    const refreshed = page.waitForResponse(loader)
+    restoring = false
+    await refreshed
+    await expect(page.getByTestId('mounted-scan-status')).toHaveCount(0)
+    const image = artwork.locator('img.esde-image')
+    await expect(image).toHaveJSProperty('currentSrc', view === 'grid' ? cover : still)
+    await expect(image).toHaveJSProperty('naturalWidth', 8)
+    if (view === 'detailed') {
+      await playing(artwork.locator('video.esde-video'))
+      expect(recovered.filter(src => src === clip)).toEqual([clip])
+    } else {
+      expect(recovered).toContain(cover)
+      expect(recovered).not.toContain(still)
+    }
+    await expect(current).toHaveAttribute('data-rom-id', game.id)
+    await expect(current).toBeFocused()
+    expect(await list.evaluate(element => [element.isConnected, element.scrollTop])).toEqual([true, top])
+  })
+}
 
 test('Detailed shows art immediately, delays live video per selection and falls back on failure @restart', async ({
   baseURL,

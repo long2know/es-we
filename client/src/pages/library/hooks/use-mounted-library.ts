@@ -31,7 +31,9 @@ export function useMountedLibrary({ poll }: Readonly<{ poll?: 'scan' | 'metadata
   function latestStatus(cached?: MountedLibraryStatus) {
     const status = !cached || scanTimestamp(fallbackData) > scanTimestamp(cached) ? fallbackData : cached
     // The manual POST waits for completion. A GET can still report idle before the server starts it.
-    return status && manualScan ? { ...status, running: true, error: undefined } : status
+    return status && manualScan && !status.running
+      ? { ...status, running: true, error: undefined, lastScanStartedAt: undefined, restoring: false, scanProgress: undefined }
+      : status
   }
 
   function refreshInterval(cached?: MountedLibraryStatus) {

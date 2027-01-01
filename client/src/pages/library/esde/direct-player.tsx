@@ -29,7 +29,7 @@ interface LaunchFailure {
 // Prepared cores are single-use. Keep them out of the account cache, including on retry.
 const sessionCache = { provider: () => new Map() }
 
-export function DirectPlayer() {
+export function DirectPlayer({ startFresh }: Readonly<{ startFresh: boolean }>) {
   const { t } = useTranslation()
   const rom = useRom()
   const name = rom.gameName || getRomGoodcodes(rom).rom || rom.fileName
@@ -94,7 +94,7 @@ export function DirectPlayer() {
         </>
       ) : (
         <SWRConfig key={manual ? 'gesture' : 'auto'} value={sessionCache}>
-          <EmulatorSessionProvider onExit={back}>
+          <EmulatorSessionProvider onExit={back} startFresh={startFresh}>
             <DirectSession {...screen} fail={fail} manual={manual} />
           </EmulatorSessionProvider>
         </SWRConfig>
@@ -142,7 +142,7 @@ function DirectSession({ fail, manual, ...screen }: Readonly<SessionProps>) {
   }, [emulator, error, fail, manual, ready, signal])
 
   if (!launched) {
-    const gesture = ready && manual ? { label: t(resumeState ? 'common.continue' : 'emulator.start'), play } : undefined
+    const gesture = ready && manual ? { label: t(resumeState ? 'game.resume' : 'esde.browse.play'), play } : undefined
     return <PlayerScreen {...screen} gesture={gesture} />
   }
 

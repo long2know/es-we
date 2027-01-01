@@ -1,11 +1,17 @@
-import { useState } from 'react'
 import type { Rom } from '#@/api/models.ts'
+import { useMediaFailures } from '../hooks/use-media-failures.ts'
 import { useRomCover } from '../hooks/use-rom-cover.ts'
 
-export function BrowseArtwork({ rom, eager }: Readonly<{ rom: Rom; eager?: boolean }>) {
-  const { data: cover } = useRomCover(rom)
-  const [failedImage, setFailedImage] = useState<string>()
-  const image = cover?.src !== failedImage ? cover?.src : undefined
+interface BrowseArtworkProps {
+  rom: Rom
+  eager?: boolean
+  failedPreview?: (src: string) => boolean
+}
+
+export function BrowseArtwork({ rom, eager, failedPreview }: Readonly<BrowseArtworkProps>) {
+  const { data: cover } = useRomCover(rom, failedPreview)
+  const { fail, failed } = useMediaFailures()
+  const image = cover && !failed(cover.src) ? cover.src : undefined
 
   return image ? (
     <img
@@ -13,7 +19,7 @@ export function BrowseArtwork({ rom, eager }: Readonly<{ rom: Rom; eager?: boole
       className='esde-image'
       key={image}
       loading={eager ? 'eager' : 'lazy'}
-      onError={() => setFailedImage(image)}
+      onError={() => fail(image)}
       src={image}
     />
   ) : (

@@ -276,6 +276,31 @@ public sealed class EsdeOverlay
     }
 
     [Fact]
+    public async Task RestoredOverlayKeepsItsExportBaselineAndFallsBackWhenAnotherOverrideIsInvalid()
+    {
+        await using var site = new TestSite(mounted: true);
+        const string cover = "downloaded_media/nes/covers/Beacon.png";
+        site.Source("roms/nes/Beacon.nes", [1]);
+        site.Source("media/nes/covers/Beacon.png", Png);
+        site.Source("media/nes/screenshots/Beacon.png", Png);
+        byte[] replacement = [.. Png, 7];
+        Data(site, cover, replacement);
+        var screenshot = Data(site, "downloaded_media/nes/screenshots/Beacon.png", replacement);
+        await site.StartIndexedAsync();
+        await site.StopAsync();
+
+        File.WriteAllBytes(screenshot, "not an image"u8.ToArray());
+        var status = await site.StartIndexedAsync();
+        Assert.Contains(status.GetProperty("warnings").EnumerateArray(), item => item.GetString()!.Contains("media"));
+        using var http = site.Client();
+        var game = (await http.Get("roms")).Rom("Beacon.nes");
+        await http.Bytes(FileUrl(Media(game, "covers")), replacement);
+        await http.Bytes(FileUrl(Media(game, "screenshots")), Png);
+        (await http.Get(Diff)).GetProperty("files").Single().Is(new { path = cover, change = "modified", bytes = replacement.Length });
+        Assert.Equal(replacement, (await Download(http))[cover]);
+    }
+
+    [Fact]
     public async Task InvalidLinkedAndUnchangedOverlayFilesNeverBecomeExportChanges()
     {
         await using var site = new TestSite(mounted: true);

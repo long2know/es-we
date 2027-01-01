@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
+using Service = EsWe.Service;
 
 namespace EsWe.Tests;
 
@@ -6,6 +9,96 @@ public sealed class MountedRestore
 {
     private static string Cover(JsonElement rom) =>
         FileUrl(rom.GetProperty("mountedSource").GetProperty("esde").GetProperty("media").Single().Text("fileId"));
+
+    [Fact]
+    public async Task RestoreReadsNewChangedAndUncachedMediaButNotUnchangedCoversOrVideos()
+    {
+        await using var site = new TestSite(mounted: true);
+        foreach (var name in new[] { "Stable", "Replaced", "Uncached", "Added" })
+            site.Source($"roms/nes/{name}.nes", [1]);
+        site.Source("media/nes/covers/Stable.png", Png);
+        byte[] video = [0x1a, 0x45, 0xdf, 0xa3, .. "webm-stable"u8];
+        site.Source("media/nes/videos/Stable.webm", video);
+        var replaced = site.Source("media/nes/covers/Replaced.png", Png);
+        site.Source("media/nes/covers/Uncached.png", Png);
+        await site.StartIndexedAsync();
+        using var first = site.Client();
+        var original = await first.Get("roms");
+        await site.StopAsync();
+
+        var modified = File.GetLastWriteTimeUtc(replaced);
+        File.Move(site.Source("replacement", new byte[Png.Length]), replaced, overwrite: true);
+        File.SetLastWriteTimeUtc(replaced, modified);
+        site.Source("media/nes/covers/Added.png", Png);
+        site.Sql("""
+            UPDATE roms SET mounted_source=json_set(mounted_source, '$.esde.media[0].fileId', 1,
+                '$.esde.media[0].path', '../Replaced.png') WHERE file_name='Uncached.nes'
+            """);
+
+        var marker = site.Source("marker", [0]);
+        using var watcher = new FileSystemWatcher(site.Sources)
+        {
+            IncludeSubdirectories = true,
+            NotifyFilter = NotifyFilters.LastAccess
+        };
+        var reads = new ConcurrentQueue<string>();
+        var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        watcher.Changed += (_, change) =>
+        {
+            reads.Enqueue(Path.GetFileName(change.FullPath));
+            if (change.FullPath == marker) drained.TrySetResult();
+        };
+        watcher.EnableRaisingEvents = true;
+        var status = await site.StartIndexedAsync();
+        // Flush earlier access events before issuing any requests for media bytes.
+        File.ReadAllBytes(marker);
+        await drained.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        watcher.EnableRaisingEvents = false;
+        Assert.Contains("Added.png", reads);
+        Assert.Contains("Replaced.png", reads);
+        Assert.Contains("Uncached.png", reads);
+        Assert.DoesNotContain("Stable.png", reads);
+        Assert.DoesNotContain("Stable.webm", reads);
+        Assert.DoesNotContain(reads, name => name.EndsWith(".nes", StringComparison.Ordinal));
+        Assert.Contains(status.GetProperty("warnings").EnumerateArray(), warning => warning.GetString()!.Contains("media"));
+
+        using var reader = site.Client("other");
+        var restored = await reader.Get("roms");
+        restored.Rom("Stable.nes").Is(original.Rom("Stable.nes"));
+        restored.Rom("Uncached.nes").GetProperty("mountedSource").Is(original.Rom("Uncached.nes").GetProperty("mountedSource"));
+        Assert.False(restored.Rom("Replaced.nes").GetProperty("mountedSource").TryGetProperty("esde", out _));
+        await reader.Error("GET", Cover(original.Rom("Replaced.nes")), 404, "File not found");
+        await reader.Bytes(Cover(restored.Rom("Added.nes")), Png);
+        var media = restored.Rom("Stable.nes").GetProperty("mountedSource").GetProperty("esde").GetProperty("media");
+        await reader.Bytes(FileUrl(media[0].Text("fileId")), Png, "image/png");
+        await reader.Bytes(FileUrl(media[1].Text("fileId")), video, "video/webm");
+    }
+
+    [Fact]
+    public async Task MediaProgressCountsCompletedDesktopSystemsNotTitlesOrCanonicalPlatforms()
+    {
+        await using var site = new TestSite(mounted: true);
+        var paths = new[] { "nes/One.nes", "nes/Two.nes", "famicom/Three.nes" };
+        var games = new List<(string FileId, string Platform, JsonObject Source)>();
+        foreach (var path in paths)
+        {
+            var rom = site.Source("roms/" + path, [1]);
+            site.Source($"media/{Path.GetDirectoryName(path)}/covers/{Path.GetFileNameWithoutExtension(path)}.png", Png);
+            games.Add((Service.MountedLibrary.FileId("roms", path), "nes",
+                new JsonObject { ["path"] = path, ["revision"] = Service.MountedFs.Stat(rom).Revision }));
+        }
+        var index = new Service.EsdeIndex(new Service.EsWeOptions
+        {
+            EnableSharedRomLibrary = true,
+            DataDirectory = site.Data,
+            SharedRomDirectory = site.Settings["SHARED_ROM_DIRECTORY"],
+            EsdeMediaDirectory = site.Settings["ESDE_MEDIA_DIRECTORY"]
+        });
+        var reports = new List<(int Completed, int Total, int Matched)>();
+        index.Scan(games, progress: (completed, total) =>
+            reports.Add((completed, total, paths.Count(path => index.Lookup(path) != null))));
+        Assert.Equal([(0, 2, 0), (1, 2, 2), (2, 2, 3)], reports);
+    }
 
     [Fact]
     public async Task ManualRestartRefreshesBiosAndDesktopFilesButOnlyAdminScanDiscoversNewRoms()
@@ -127,6 +220,8 @@ public sealed class MountedRestore
         await site.StartAsync();
         var failed = await site.WaitForInitialScanAsync();
         Assert.Contains("second projection rejected", failed.Text("error"));
+        Assert.False(failed.TryGetProperty("scanProgress", out _));
+        Assert.False(failed.TryGetProperty("restoring", out _));
         Assert.Equal(0L, site.Sql(projected));
         site.Sql("DROP TRIGGER reject_second");
         using var admin = site.Client();

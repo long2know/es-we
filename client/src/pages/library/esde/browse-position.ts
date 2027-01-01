@@ -6,7 +6,7 @@ import { useBrowseKey } from './browse-state.ts'
 
 const positionSchema = z.object({
   system: z.string().optional(),
-  games: z.record(z.string(), z.object({ id: z.string(), page: z.number().int().positive() })),
+  games: z.record(z.string(), z.object({ id: z.string(), page: z.number().int().positive(), search: z.string().optional() })),
 })
 type Position = z.infer<typeof positionSchema>
 const positionAtom = atom<Position | undefined>(undefined)
@@ -32,14 +32,14 @@ export function useBrowsePosition() {
     }
   }, [changed, key])
 
-  function remember(system: PlatformName, id?: string, page = 1) {
+  function remember(system: PlatformName, id?: string, page = 1, search?: string) {
     setChanged((current) => {
       const position = current ?? saved
       const last = position.games[system]
-      if (position.system === system && (!id || (id === last?.id && page === last.page))) {
+      if (position.system === system && (!id || (id === last?.id && page === last.page && search === last.search))) {
         return current
       }
-      const games = id ? { ...position.games, [system]: { id, page } } : position.games
+      const games = id ? { ...position.games, [system]: { id, page, search } } : position.games
       return { games, system }
     })
   }

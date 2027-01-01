@@ -124,6 +124,7 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         {
             lock (_work)
             {
+                _snapshot = _snapshot with { Progress = null, Restoring = false };
                 _scan?.Finish(ScanOutcome.Failed);
                 _afterScan?.Finish(ScanOutcome.Failed);
                 _scan = _afterScan = null;
@@ -163,10 +164,18 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         }
     }
 
-    private ScanJob NewScan(ScanJob? pending = null)
+    private static ScanSnapshot StartingScan(ScanSnapshot previous, bool startup = false) => previous with
     {
-        _snapshot = _snapshot with { Started = ScanTime(), Running = true, Restoring = false, Error = null };
-        return pending ?? new();
+        Started = ScanTime(),
+        Progress = new(startup ? "index" : "roms"),
+        Restoring = false,
+        Error = null
+    };
+
+    private ScanJob NewScan(bool startup = false)
+    {
+        _snapshot = StartingScan(_snapshot, startup);
+        return new ScanJob { MayRestore = startup };
     }
 
     private Task<ScanOutcome> RequestScan(bool afterCurrent = false, bool startup = false)
@@ -176,8 +185,7 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
             _ = Sources;
             if (_scan == null)
             {
-                _scan = NewScan();
-                _scan.MayRestore = startup;
+                _scan = NewScan(startup);
                 if (_reschedule.CurrentCount == 0) _reschedule.Release();
             }
             else if (afterCurrent || _snapshot.Restoring)
@@ -213,28 +221,24 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested && !_stopping.IsCancellationRequested)
         {
-            result = _snapshot with { Running = false, Restoring = false, Finished = ScanTime() };
+            result = _snapshot with { Progress = null, Restoring = false, Finished = ScanTime() };
             outcome = ScanOutcome.Canceled;
         }
         catch (Exception error)
         {
             _stopping.ThrowIfCancellationRequested();
             logger.LogError(error, "Mounted scan failed; previous index preserved");
-            result = _snapshot with { Running = false, Restoring = false, Error = error.Message, Finished = ScanTime() };
+            result = _snapshot with { Progress = null, Restoring = false, Error = error.Message, Finished = ScanTime() };
             outcome = ScanOutcome.Failed;
         }
         lock (_work)
         {
-            _snapshot = result;
-            job.Finish(outcome);
-            _scan = null;
             // A restore cannot satisfy a rescan, and a scan in flight may predate an overlay write.
-            if (_afterScan != null)
-            {
-                _scan = NewScan(_afterScan);
-                _afterScan = null;
-                if (_reschedule.CurrentCount == 0) _reschedule.Release();
-            }
+            _scan = _afterScan;
+            _afterScan = null;
+            _snapshot = _scan == null ? result : StartingScan(result);
+            job.Finish(outcome);
+            if (_scan != null && _reschedule.CurrentCount == 0) _reschedule.Release();
         }
         if (outcome == ScanOutcome.Scanned) ScheduleMetadata(null, false, false, automatic: true);
     }
@@ -335,7 +339,14 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
             ["automaticMetadataEnabled"] = settings.AutomaticMetadata && Options.SharedRomMetadataEnabled,
             ["metadata"] = MetadataProgress()
         };
-        if (scan.Running && scan.Restoring) status["restoring"] = true;
+        if (scan.Progress is { } progress)
+        {
+            var details = new JsonObject { ["phase"] = progress.Phase };
+            if (progress.Processed != null) details["processed"] = progress.Processed;
+            if (progress.Total != null) details["total"] = progress.Total;
+            status["scanProgress"] = details;
+            if (scan.Restoring) status["restoring"] = true;
+        }
         if (scan.Error != null) status["error"] = scan.Error;
         if (scan.Started != null) status["lastScanStartedAt"] = scan.Started;
         if (scan.Finished != null) status["lastScanFinishedAt"] = scan.Finished;

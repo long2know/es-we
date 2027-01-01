@@ -10,6 +10,7 @@ import { manualScanAtom } from '#@/pages/library/atoms.ts'
 import { EsdeTools } from '#@/pages/library/esde/tools.tsx'
 import { useMountedLibrary } from '#@/pages/library/hooks/use-mounted-library.ts'
 import type { LibraryLoaderData } from '#@/utils/client/loader-data.ts'
+import { MountedScanProgress } from '../../mounted-scan-progress.tsx'
 import { SettingsTitle } from './settings-title.tsx'
 
 type MountedAction = 'scan' | 'metadata' | 'artwork'
@@ -215,9 +216,7 @@ export function RomMetadataSettings() {
                 : t('mountedLibrary.recurringScans', { seconds: interval })}
             </output>
             <p className='text-sm opacity-70'>{t('mountedLibrary.scanDescription')}</p>
-            {scanning ? (
-              <output>{t(data.restoring ? 'mountedLibrary.restoring' : 'mountedLibrary.scanning')}</output>
-            ) : null}
+            {scanning ? <MountedScanProgress data={data} /> : null}
             {data.error && !scanning ? (
               <p className='text-sm text-(--red-11)' role='alert'>
                 {t('mountedLibrary.scan')}: {t('common.failed')}

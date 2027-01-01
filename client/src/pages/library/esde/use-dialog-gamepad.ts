@@ -1,6 +1,6 @@
 import { attemptAsync } from 'es-toolkit'
 import { useId } from 'react'
-import { useEsdeGamepad, type BrowseAction } from './use-esde-gamepad.ts'
+import { isDirection, useEsdeGamepad, type BrowseAction } from './use-esde-gamepad.ts'
 
 const comboKeys: Partial<Record<BrowseAction, string>> = {
   back: 'Escape',
@@ -21,7 +21,7 @@ function changeOption(select: HTMLSelectElement, step: number) {
   }
 }
 
-export function useDialogGamepad(open: boolean, onBack: () => void) {
+export function useDialogGamepad(open: boolean, onBack: () => void, onAction?: (action: BrowseAction) => boolean) {
   const id = useId()
 
   useEsdeGamepad(open, (action) => {
@@ -42,6 +42,7 @@ export function useDialogGamepad(open: boolean, onBack: () => void) {
       onBack()
       return
     }
+    if (onAction?.(action)) return
     if (action === 'confirm') {
       if (active instanceof HTMLVideoElement) {
         if (active.paused) {
@@ -54,9 +55,7 @@ export function useDialogGamepad(open: boolean, onBack: () => void) {
       }
       return
     }
-    if (action !== 'up' && action !== 'left' && action !== 'down' && action !== 'right') {
-      return
-    }
+    if (!isDirection(action)) return
     const step = action === 'up' || action === 'left' ? -1 : 1
     const horizontal = action === 'left' || action === 'right'
     if (horizontal && active instanceof HTMLSelectElement) {

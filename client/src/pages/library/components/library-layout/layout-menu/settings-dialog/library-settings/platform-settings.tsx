@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { isMountedOnlyPlatform, platforms as allPlatforms } from '#@/constants/platform.ts'
 import { useMountedLibrary } from '#@/pages/library/hooks/use-mounted-library.ts'
 import { usePreference } from '#@/pages/library/hooks/use-preference.ts'
+import { MountedScanProgress } from '../../../mounted-scan-progress.tsx'
 import { SettingsTitle } from '../settings-title.tsx'
 import { UpdateButton } from '../update-button.tsx'
 import { PlatformCheckboxItem } from './platform-checkbox-item.tsx'
@@ -84,9 +85,7 @@ export function PlatformSettings() {
                 </Button>
               </Callout.Root>
             ) : null}
-            {data?.running ? (
-              <output>{t(data.restoring ? 'mountedLibrary.restoring' : 'mountedLibrary.scanning')}</output>
-            ) : null}
+            {data?.running ? <MountedScanProgress data={data} /> : null}
             {data && !data.running && !data.error && detectedPlatforms.length === 0 ? (
               <p className='text-sm'>{t('mountedLibrary.noDetected')}</p>
             ) : null}

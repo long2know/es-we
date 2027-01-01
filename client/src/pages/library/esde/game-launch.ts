@@ -3,23 +3,36 @@ import { NavigationType, useLocation, useNavigationType } from 'react-router'
 import { useIsDemo } from '../hooks/use-demo.ts'
 import type { GameView } from './browse-state.ts'
 
-interface GameLaunch {
+interface LaunchOrigin {
   account: string
   from: string
-  left: number
   romId: string
   top: number
+}
+
+interface GamePosition extends LaunchOrigin {
+  left: number
   view: GameView
 }
 
+export interface SearchPosition extends LaunchOrigin {
+  page: number
+  query: string
+  recentIds?: string[]
+  title: string
+  view: 'system'
+}
+
+type Position = GamePosition | SearchPosition
+
 // Only the ticket goes into history. A copied URL, reload or traversal cannot issue a new launch.
 let ticket = 0
-let pending: GameLaunch | undefined
-let returning: GameLaunch | undefined
+let pending: (Position & { startFresh: boolean }) | undefined
+let returning: Position | undefined
 
-export function requestGameLaunch(launch: GameLaunch) {
-  pending = launch
-  returning = launch
+export function requestGameLaunch(position: Position, startFresh = false) {
+  pending = { ...position, startFresh }
+  returning = position
   return { esdePlay: ++ticket }
 }
 
@@ -55,11 +68,15 @@ export function useDirectGameLaunch(account: string | undefined, romId: string) 
     }
   }, [arrival])
 
-  return action === NavigationType.Push && arrival?.key === key &&
+  if (
+    action === NavigationType.Push && arrival?.key === key &&
     arrival.request.account === account && arrival.request.romId === romId
+  ) {
+    return arrival.request
+  }
 }
 
-export function useGameListReturn(account: string | undefined, view: GameView) {
+function useReturnPosition(account: string | undefined) {
   const { key } = useLocation()
   const [saved, setSaved] = useState(() => returning?.from === key && returning.account === account ? returning : undefined)
   useLayoutEffect(() => {
@@ -68,5 +85,15 @@ export function useGameListReturn(account: string | undefined, view: GameView) {
       setSaved(undefined)
     }
   }, [saved])
-  return saved?.from === key && saved.view === view ? saved : undefined
+  return saved?.from === key && saved.account === account ? saved : undefined
+}
+
+export function useGameListReturn(account: string | undefined, view: GameView) {
+  const saved = useReturnPosition(account)
+  return saved?.view === view ? saved : undefined
+}
+
+export function useSearchReturn(account: string | undefined) {
+  const saved = useReturnPosition(account)
+  return saved?.view === 'system' ? saved : undefined
 }

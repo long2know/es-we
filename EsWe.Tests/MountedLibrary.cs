@@ -144,7 +144,10 @@ public sealed class MountedLibrary
         db.Open();
         using var barrier = db.BeginTransaction(deferred: false);
         var manual = admin.Api("POST", "mounted-library");
-        var running = await WaitForStatusAsync(admin, status => status.GetProperty("running").GetBoolean());
+        var running = await WaitForStatusAsync(admin, status =>
+            status.TryGetProperty("scanProgress", out var progress) && progress.Text("phase") == "saving");
+        Assert.True(running.GetProperty("running").GetBoolean());
+        running.GetProperty("scanProgress").Is(new { phase = "saving" });
         var joined = admin.Api("POST", "mounted-library");
         await other.Error("POST", "mounted-library/cancel", 403, "Forbidden");
         var disable = admin.Api("PATCH", "mounted-library", new { scanIntervalSeconds = 0 });
@@ -153,6 +156,7 @@ public sealed class MountedLibrary
         Assert.True((await other.Get("mounted-library")).GetProperty("running").GetBoolean());
         var canceled = await admin.Api("POST", "mounted-library/cancel").WaitAsync(TimeSpan.FromSeconds(5));
         Assert.False(canceled.GetProperty("running").GetBoolean());
+        Assert.False(canceled.TryGetProperty("scanProgress", out _));
         Assert.False(canceled.TryGetProperty("error", out _));
         Assert.Equal(initial.Text("lastSuccessfulScanAt"), canceled.Text("lastSuccessfulScanAt"));
         Assert.True(canceled.Timestamp("lastScanFinishedAt") >= running.Timestamp("lastScanStartedAt"));
@@ -165,6 +169,7 @@ public sealed class MountedLibrary
         barrier.Rollback();
         (await disable).GetProperty("settings").Is(new { automaticMetadata = false, scanIntervalSeconds = 0 });
         var retry = await admin.Api("POST", "mounted-library");
+        Assert.False(retry.TryGetProperty("scanProgress", out _));
         Assert.Equal(2, retry.GetProperty("indexed").GetInt32());
         Assert.Equal(1, retry.GetProperty("biosCount").GetInt32());
         site.Source("roms/nes/Scheduled.nes", [4]);

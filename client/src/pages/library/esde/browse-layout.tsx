@@ -1,4 +1,4 @@
-import { ArrowLeft20Regular, ChevronLeft20Regular, ChevronRight20Regular, Settings20Regular } from '@fluentui/react-icons'
+import { ArrowLeft20Regular, ChevronLeft20Regular, ChevronRight20Regular, Search20Regular, Settings20Regular } from '@fluentui/react-icons'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Rom, RomsPagination } from '#@/api/models.ts'
@@ -13,11 +13,22 @@ import { PendingMask } from '../components/pending-mask.tsx'
 import { useGamepads } from '../hooks/use-gamepads.ts'
 import type { GameView } from './browse-state.ts'
 import { BrowseToggle } from './browse-toggle.tsx'
+import { FindGames } from './find-games.tsx'
+import type { SearchPosition } from './game-launch.ts'
+import { LibrarySearch } from './library-search.tsx'
 import { PlayerScreen } from './player-screen.tsx'
 import { EsdeTheme, ThemeButton, ThemeLayers } from './theme.tsx'
 import { EsdeTools } from './tools.tsx'
 import { useBrowseInput, type GameInput } from './use-browse-input.ts'
 import './browse.css'
+
+const keys = {
+  back: 'Esc', confirm: 'Enter', details: 'I', find: '/', first: 'Home', last: 'End',
+  menu: 'M', nextPage: 'PgDn', previousPage: 'PgUp', view: 'V',
+}
+const nintendo = ['B', 'A', 'Y', 'X', 'L', 'R', 'ZL', 'ZR', 'Select', 'Start', 'L3', 'R3', '↑', '↓', '←', '→']
+const xbox = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Select', 'Start', 'L3', 'R3', '↑', '↓', '←', '→']
+const faces = ['icon-[mdi--gamepad-circle-down]', 'icon-[mdi--gamepad-circle-right]', 'icon-[mdi--gamepad-circle-left]', 'icon-[mdi--gamepad-circle-up]']
 
 interface BrowseLayoutProps {
   children: ReactNode
@@ -26,24 +37,39 @@ interface BrowseLayoutProps {
   pagination?: RomsPagination
   platform?: PlatformName
   rom?: Rom
+  searchReturn?: SearchPosition
   title: string
   total: number
   view: 'system' | GameView
 }
 
-export function BrowseLayout({ children, current, game, pagination, platform, rom, title, total, view }: Readonly<BrowseLayoutProps>) {
+export function BrowseLayout({
+  children, current, game, pagination, platform, rom, searchReturn, title, total, view,
+}: Readonly<BrowseLayoutProps>) {
   const { t } = useTranslation()
-  const { connected } = useGamepads()
+  const { gamepad } = useGamepads()
   const [settingsOpen, setSettingsOpen] = useSettingsDialogOpen()
   const carousel = view === 'system'
-  const { back, cancelKey, changePage, changeView, move, opening, root } = useBrowseInput(
-    view, carousel ? platform : rom?.id, pagination, game,
+  const { back, buttons, cancelKey, changePage, changeView, confirmButtonStyle, find, move, opening, root, setFind } = useBrowseInput(
+    view, carousel ? platform : rom?.id, pagination, game, searchReturn,
   )
   const labels = {
     basic: t('esde.browse.basic', 'Basic'),
     detailed: t('esde.browse.detailed', 'Detailed'),
     grid: t('esde.browse.grid', 'Grid'),
     video: t('esde.browse.video', 'Video'),
+  }
+
+  function hint(action: keyof typeof keys) {
+    const index = buttons.find(([, name]) => action === name)?.[0]
+    if (index === undefined || !gamepad?.buttons[index]) return <kbd>{keys[action]}</kbd>
+    const label = (confirmButtonStyle === 'xbox' ? xbox : nintendo)[index] ?? `#${index}`
+    return (
+      <kbd data-button={index}>
+        {faces[index] ? <i aria-hidden className={faces[index]} /> : null}
+        {label}
+      </kbd>
+    )
   }
 
   return (
@@ -73,6 +99,20 @@ export function BrowseLayout({ children, current, game, pagination, platform, ro
                 variant='ghost'
               >
                 <Settings20Regular aria-hidden />
+              </Button>
+              <Button
+                aria-haspopup='dialog'
+                aria-keyshortcuts='/'
+                aria-label={t('esde.browse.find')}
+                className='esde-find'
+                data-filtered={Boolean(game?.favorite || game?.filter) || undefined}
+                data-testid='esde-find'
+                icon={<Search20Regular aria-hidden />}
+                onClick={() => setFind('filter')}
+                variant='soft'
+              >
+                {t('esde.browse.find')}
+                {hint('find')}
               </Button>
               <span className='esde-exit'>
                 <BrowseToggle />
@@ -112,9 +152,10 @@ export function BrowseLayout({ children, current, game, pagination, platform, ro
               </Button>
             </div>
             <div className='esde-hints'>
-              <span><kbd>{connected ? 'A' : 'Enter'}</kbd> {t(carousel ? 'common.confirm' : 'emulator.start')}</span>
-              <span><kbd>{connected ? 'B' : 'Esc'}</kbd> {t('common.back')}</span>
-              <span><kbd>{connected ? 'Start' : 'M'}</kbd> {t('common.menu')}</span>
+              <span>{hint('confirm')} {t(rom ? 'esde.browse.play' : 'common.confirm')}</span>
+              <span>{hint('back')} {t('common.back')}</span>
+              <span>{hint('menu')} {t('common.menu')}</span>
+              {rom ? <span>{hint('details')} {t('esde.browse.details')}</span> : null}
             </div>
             {pagination && pagination.pages > 1 ? (
               <nav aria-label={t('esde.browse.pages', 'Pages')} className='esde-step'>
@@ -124,16 +165,24 @@ export function BrowseLayout({ children, current, game, pagination, platform, ro
                   onClick={() => changePage(-1)}
                   variant='ghost'
                 >
-                  {connected ? 'LB' : 'PgUp'}
+                  {hint('previousPage')}
                 </Button>
-                <span>{pagination.current} / {pagination.pages}</span>
+                <Button
+                  aria-haspopup='dialog'
+                  aria-label={`${t('esde.browse.goToPage')} · ${pagination.current} / ${pagination.pages}`}
+                  onClick={() => setFind('page')}
+                  title={t('esde.browse.goToPage')}
+                  variant='soft'
+                >
+                  {pagination.current} / {pagination.pages}
+                </Button>
                 <Button
                   aria-label={t('esde.browse.nextPage', 'Next page')}
                   disabled={pagination.current >= pagination.pages}
                   onClick={() => changePage(1)}
                   variant='ghost'
                 >
-                  {connected ? 'RB' : 'PgDn'}
+                  {hint('nextPage')}
                 </Button>
               </nav>
             ) : null}
@@ -146,16 +195,32 @@ export function BrowseLayout({ children, current, game, pagination, platform, ro
                 title={t('esde.browse.view', 'Change view')}
                 variant='soft'
               >
-                <kbd>{connected ? 'X' : 'V'}</kbd>
+                {hint('view')}
                 {labels[view]}
               </Button>
             ) : null}
           </footer>
         </main>
       </EsdeTheme>
+      {find && carousel && !opening ? (
+        <LibrarySearch
+          close={() => setFind(undefined)}
+          hint={hint}
+          onLaunch={setFind}
+          restore={typeof find === 'object' ? find : undefined}
+        />
+      ) : null}
+      {typeof find === 'string' && game && pagination && platform ? (
+        <FindGames close={() => setFind(undefined)} field={find} game={game} hint={hint} pagination={pagination} platform={platform} />
+      ) : null}
       <SettingsDialog esde onOpenChange={setSettingsOpen} open={settingsOpen} />
       {opening ? (
-        <PlayerScreen back={back} cancelKey={cancelKey} name={rom?.gameName || rom?.fileName} romId={opening.romId} />
+        <PlayerScreen
+          back={back}
+          cancelKey={cancelKey}
+          name={opening.view === 'system' ? opening.title : rom?.gameName || rom?.fileName}
+          romId={opening.romId}
+        />
       ) : (
         <PendingMask />
       )}
