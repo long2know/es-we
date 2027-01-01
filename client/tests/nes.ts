@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 
 // Original iNES/NROM program. The backdrop lives in volatile CPU RAM, not cartridge
 // SRAM: if Continue boots a new machine instead of restoring it, it will be red.
-export function createPaletteCartridge() {
+export function createPaletteCartridge(mode: 'latch' | 'directions' = 'latch') {
   const header = Buffer.alloc(16)
   header.set([0x4e, 0x45, 0x53, 0x1a, 1, 1])
   const prg = Buffer.alloc(16 * 1024, 0xea)
@@ -21,12 +21,25 @@ export function createPaletteCartridge() {
       0xa9, color, 0x85, 0x00, // Latch color on press
     ]
   }
+  let poll = [...readButton(0x2a), ...readButton(0x12)] // A latches green, B latches blue
+  if (mode === 'directions') {
+    // Read all eight bits every frame. Unexpected combinations stay black,
+    // so a stuck direction cannot masquerade as neutral.
+    poll = [
+      0xa0, 8, // LDY #8
+      0xad, 0x16, 0x40, 0x4a, 0x26, 0x01, 0x88, 0xd0, 0xf7, // LDA $4016; LSR; ROL $01; DEY; BNE
+      0xa4, 0x01, 0xb9, 0x00, 0x81, 0x85, 0x00, // $00 = palette[controller]
+    ]
+    prg.fill(0x0f, 0x100, 0x200)
+    prg[0x100] = 0x16 // Neutral = red
+    prg[0x105] = 0x2a // Down + right = green
+    prg[0x102] = 0x12 // Left = blue
+  }
   prg.set([
     ...reset,
     ...vblank,
     0xa9, 1, 0x8d, 0x16, 0x40, 0x8e, 0x16, 0x40, // Strobe controller one
-    ...readButton(0x2a), // A = green
-    ...readButton(0x12), // B = blue
+    ...poll,
     0xa9, 0x3f, 0x8d, 0x06, 0x20, 0x8e, 0x06, 0x20, // PPU address $3F00
     0xa5, 0x00, 0x8d, 0x07, 0x20, // Write backdrop
     0x8e, 0x06, 0x20, 0x8e, 0x06, 0x20, // Reset PPU address

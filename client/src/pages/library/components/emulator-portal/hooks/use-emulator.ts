@@ -27,6 +27,7 @@ import {
   syncInGameSave,
 } from '#@/pages/library/utils/in-game-save.ts'
 import { prepareMountedPlaylist } from '#@/pages/library/utils/mounted-playlist.ts'
+import { enableN64PadStartup, n64InputBindings } from '#@/pages/library/utils/n64-input.ts'
 import { withPuaeControls } from '#@/pages/library/utils/puae-controls.ts'
 import { PuaeBootError } from '#@/pages/library/utils/puae-media.ts'
 import { preparePuaeMedia, startPuae } from '#@/pages/library/utils/puae.ts'
@@ -109,6 +110,7 @@ export function useEmulator() {
         rewind_enable: preference.emulator.platform[rom.platform].rewindEnabled,
         run_ahead_enabled: !['mupen64plus_next', 'pcsx_rearmed'].includes(core),
         video_smooth: preference.emulator.videoSmooth,
+        ...(core === 'mupen64plus_next' && n64InputBindings(preference.emulator.core[core])),
         ...(core === 'puae' && {
           rewind_enable: false,
           run_ahead_enabled: false,
@@ -258,6 +260,7 @@ export function useEmulator() {
     const media = navigator.mediaDevices
     const camera = media && Object.getOwnPropertyDescriptor(media, 'getUserMedia')
     const hidden = media && Reflect.defineProperty(media, 'getUserMedia', { configurable: true, value: undefined })
+    const restoreGamepads = core === 'mupen64plus_next' ? enableN64PadStartup() : undefined
     try {
       await (playlistPlayback ? playlistPlayback.start(activeEmulator?.resumePlaylistState) : emulator.start())
     } catch (error) {
@@ -268,6 +271,7 @@ export function useEmulator() {
       await exit()
       return
     } finally {
+      restoreGamepads?.()
       if (hidden) {
         if (camera) {
           Reflect.defineProperty(media, 'getUserMedia', camera)

@@ -1,251 +1,167 @@
-import { clsx } from 'clsx'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { twMerge } from 'tailwind-merge'
+import { attempt } from 'es-toolkit'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useGlobalLoaderData } from '#@/pages/hooks/use-global-loader-data.ts'
 import { useEmulatorLaunched } from '#@/pages/library/atoms.ts'
 import { useGamepads } from '#@/pages/library/hooks/use-gamepads.ts'
 import { usePreference } from '#@/pages/library/hooks/use-preference.ts'
 import { useRom } from '#@/pages/library/hooks/use-rom.ts'
 import { useEmulatorSession } from '../emulator-session-provider.tsx'
-import { useEmulator } from '../hooks/use-emulator.ts'
 import { useGameOverlay } from '../hooks/use-game-overlay.ts'
+import { useN64Touch } from '../hooks/use-n64-touch.ts'
+import { bindTouchInput, type TouchLayout } from './touch-input.ts'
 import { VirtualGamepadButton } from './virtual-gamepad-button.tsx'
-
-type HoldCommand = 'FAST_FORWARD_HOLD' | 'REWIND'
-
-async function waitForAnimationFrame() {
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => resolve())
-  })
-}
-
-interface VirtualGamepadCommandButtonProps {
-  children: ReactNode
-  className?: string
-  command: HoldCommand
-  title: string
-}
-
-function VirtualGamepadCommandButton({
-  children,
-  className,
-  command,
-  title,
-}: Readonly<VirtualGamepadCommandButtonProps>) {
-  const { emulator } = useEmulator()
-  const commandLoop = useRef<Promise<void> | undefined>(undefined)
-  const pressing = useRef(false)
-
-  async function runCommandLoop() {
-    while (pressing.current) {
-      await waitForAnimationFrame()
-      if (pressing.current) {
-        emulator?.sendCommand(command)
-      }
-    }
-  }
-
-  function handleVirtualPressStart() {
-    if (pressing.current) {
-      return
-    }
-
-    pressing.current = true
-    commandLoop.current = runCommandLoop()
-  }
-
-  function handleVirtualPressEnd() {
-    pressing.current = false
-  }
-
-  useEffect(
-    () => () => {
-      pressing.current = false
-    },
-    [],
-  )
-
-  return (
-    <VirtualGamepadButton
-      className={className}
-      onVirtualPressEnd={handleVirtualPressEnd}
-      onVirtualPressStart={handleVirtualPressStart}
-      title={title}
-    >
-      {children}
-    </VirtualGamepadButton>
-  )
-}
+import { VirtualGamepadDirections } from './virtual-gamepad-directions.tsx'
+import './virtual-gamepad.css'
 
 export function GameOverlayVirtualGamepad() {
+  const { t } = useTranslation()
   const { connected } = useGamepads()
-  const [gamepadVisible, setGamepadVisible] = useState(!connected)
-  const { show } = useGameOverlay()
+  const { show, visible: paused } = useGameOverlay()
   const [launched] = useEmulatorLaunched()
-  const rom = useRom()
+  const { basePath, currentUser } = useGlobalLoaderData()
+  const { platform } = useRom()
   const { preference } = usePreference()
   const { activeEmulator } = useEmulatorSession()
+  const touch = useN64Touch()
+  const emulator = activeEmulator?.emulator
+  const n64 = activeEmulator?.core === 'mupen64plus_next' ? touch : undefined
   const puae = activeEmulator?.core === 'puae'
-  const rewindEnabled =
-    !puae &&
-    !activeEmulator?.playlistPlayback &&
-    !activeEmulator?.inGameSave &&
-    (rom ? preference.emulator.platform[rom.platform].rewindEnabled : true)
+  const storageKey = `es-we:${basePath}:${currentUser?.id ?? 'demo'}:touch-layout`
+  const [preferredLayout, setPreferredLayout] = useState<TouchLayout>(() =>
+    attempt(() => localStorage.getItem(storageKey))[1] === 'dpad' ? 'dpad' : 'stick',
+  )
+  const [override, setOverride] = useState<{ connected: boolean; visible: boolean }>()
+  const [stickVisible, showStick] = useState(false)
+  const surface = useRef<HTMLDivElement>(null)
+  const gamepadVisible = override?.connected === connected ? override.visible : !connected
+  const enabled = launched && !paused && gamepadVisible
+  // PUAE needs the uncovered canvas for mouse input, including the left side.
+  const layout = puae ? 'dpad' : preferredLayout
 
-  if (!launched) {
-    return
+  useLayoutEffect(() => {
+    if (enabled && emulator && surface.current) {
+      return bindTouchInput(surface.current, emulator, n64, showStick)
+    }
+  }, [enabled, emulator, layout, n64])
+
+  if (!launched || paused || !emulator) return null
+
+  function toggleLayout() {
+    const next = layout === 'stick' ? 'dpad' : 'stick'
+    setPreferredLayout(next)
+    attempt(() => localStorage.setItem(storageKey, next))
   }
 
+  const rewindEnabled =
+    !puae && !activeEmulator.playlistPlayback && !activeEmulator.inGameSave && preference.emulator.platform[platform].rewindEnabled
+  const basic = ['nes', 'famicom', 'gb', 'gbc', 'ngp', 'ngpc'].includes(platform)
+  const twoButtons = layout === 'stick' && (basic || platform === 'gba')
+  const shoulders = basic ? 0 : n64 || ['gba', 'sfc', 'snes'].includes(platform) ? 1 : 2
+
   return (
-    <div
-      className={clsx('fixed inset-0 block touch-none lg:hidden', {
-        'pointer-events-none! [&_button]:pointer-events-auto': puae,
-      })}
-    >
-      <div className='top-safe p-x-2 absolute inset-x-0 flex'>
-        <VirtualGamepadButton
-          className={twMerge('left-safe absolute rounded p-2', clsx({ hidden: !gamepadVisible }))}
-          onClick={async () => await show()}
-        >
-          <span className='icon-[mdi--pause]' />
-        </VirtualGamepadButton>
-
-        <VirtualGamepadButton
-          className='right-safe absolute rounded p-2'
-          onClick={() => setGamepadVisible(!gamepadVisible)}
-          title='Toggle gamepad'
-        >
-          <span className='icon-[mdi--gamepad-square]' />
-        </VirtualGamepadButton>
-      </div>
-
-      <div
-        className={twMerge('bottom-safe left-safe absolute flex flex-col gap-2 p-2', clsx({ hidden: !gamepadVisible }))}
-      >
-        {rewindEnabled ? (
-          <VirtualGamepadCommandButton className='rounded px-2 py-1 ring ring-white/20' command='REWIND' title='Rewind'>
-            <span className='icon-[mdi--rewind] size-6' />
-          </VirtualGamepadCommandButton>
+    <div className='pointer-events-none! lg:hidden'>
+      <div className='touch-gamepad' ref={surface}>
+        <div className='absolute top-0 left-0 flex gap-1.5'>
+          <VirtualGamepadButton control='pause' onActivate={show} title={t('emulator.pause')}>
+            <span className='icon-[mdi--pause] size-5' />
+          </VirtualGamepadButton>
+          {enabled && rewindEnabled ? (
+            <VirtualGamepadButton control='rewind' title={t('emulator.rewind')}>
+              <span className='icon-[mdi--rewind] size-5' />
+            </VirtualGamepadButton>
+          ) : null}
+          {enabled && !puae ? (
+            <VirtualGamepadButton control='fast-forward' title={t('emulator.fastForward')}>
+              <span className='icon-[mdi--fast-forward] size-5' />
+            </VirtualGamepadButton>
+          ) : null}
+        </div>
+        <div className='absolute top-0 right-0 flex gap-1.5'>
+          {enabled && !puae ? (
+            <VirtualGamepadButton
+              control='layout'
+              layout={layout}
+              onActivate={toggleLayout}
+              title={layout === 'stick' ? t('emulator.touchDpad') : t('emulator.touchStick')}
+            >
+              {layout === 'stick' ? (
+                <span className='icon-[mdi--gamepad] size-5' />
+              ) : (
+                <span className='icon-[mdi--circle-double] size-5' />
+              )}
+            </VirtualGamepadButton>
+          ) : null}
+          <VirtualGamepadButton
+            control='visibility'
+            onActivate={() => setOverride({ connected, visible: !gamepadVisible })}
+            title={gamepadVisible ? t('emulator.touchHide') : t('emulator.touchShow')}
+          >
+            {gamepadVisible ? (
+              <span className='icon-[mdi--eye-off-outline] size-5' />
+            ) : (
+              <span className='icon-[mdi--gamepad-variant] size-5' />
+            )}
+          </VirtualGamepadButton>
+        </div>
+        {enabled ? (
+          <>
+            <div className='touch-play'>
+              {layout === 'stick' ? (
+                <div aria-label={t('emulator.touchMove')} className='touch-stick-zone' data-testid='touch-stick-zone' role='group'>
+                  {stickVisible ? (
+                    <div aria-hidden className='touch-stick' data-testid='touch-stick'>
+                      <span />
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <VirtualGamepadDirections />
+              )}
+              {shoulders ? (
+                <div className='touch-left-shoulder flex gap-1.5'>
+                  <VirtualGamepadButton control='l'>{shoulders === 2 ? 'L1' : 'L'}</VirtualGamepadButton>
+                  {shoulders === 2 ? <VirtualGamepadButton control='l2' /> : null}
+                </div>
+              ) : null}
+              {n64 ? (
+                <div className='touch-n64'>
+                  <VirtualGamepadButton control='r' />
+                  <VirtualGamepadDirections cButtons />
+                  <VirtualGamepadButton className='touch-face' control='b' />
+                  <VirtualGamepadButton control='z' />
+                  <VirtualGamepadButton className='touch-face' control='a' />
+                </div>
+              ) : (
+                <div className='absolute right-0 bottom-0 flex flex-col items-end gap-2'>
+                  {shoulders ? (
+                    <div className='flex gap-1.5'>
+                      {shoulders === 2 ? <VirtualGamepadButton control='r2' /> : null}
+                      <VirtualGamepadButton control='r'>{shoulders === 2 ? 'R1' : 'R'}</VirtualGamepadButton>
+                    </div>
+                  ) : null}
+                  {twoButtons ? (
+                    <div className='flex items-start gap-2'>
+                      <VirtualGamepadButton className='touch-face mt-5' control='b' />
+                      <VirtualGamepadButton className='touch-face' control='a' />
+                    </div>
+                  ) : (
+                    <div className='touch-diamond'>
+                      <VirtualGamepadButton control='x' />
+                      <VirtualGamepadButton control='y' />
+                      <VirtualGamepadButton control='a' />
+                      <VirtualGamepadButton control='b' />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className='absolute bottom-0 left-1/2 flex -translate-x-1/2 gap-2'>
+              {n64 ? null : <VirtualGamepadButton control='select'>{t('common.select')}</VirtualGamepadButton>}
+              <VirtualGamepadButton control='start'>{t('emulator.start')}</VirtualGamepadButton>
+            </div>
+          </>
         ) : null}
-        <div className='flex w-full gap-2'>
-          <VirtualGamepadButton buttonName='l' className='flex-1 rounded px-2 py-1 ring ring-white/20'>
-            L1
-          </VirtualGamepadButton>
-          <VirtualGamepadButton buttonName='l2' className='flex-1 rounded px-2 py-1 ring ring-white/20'>
-            L2
-          </VirtualGamepadButton>
-        </div>
-        <div className='relative size-42 overflow-hidden rounded-xl ring ring-white/20'>
-          <VirtualGamepadButton
-            buttonNames={['up', 'left']}
-            className='absolute top-0 left-0 size-14 rounded-tl-xl ring-1 ring-white/10'
-            title='up,left'
-          >
-            <span className='icon-[mdi--arrow-up-left-thick]' />
-          </VirtualGamepadButton>
-          <VirtualGamepadButton
-            buttonName='up'
-            className='absolute top-0 left-14 h-21 w-14 [clip-path:polygon(0_0,100%_0,100%_66.6667%,50%_100%,0_66.6667%)]'
-            title='up'
-          >
-            <span className='pointer-events-none absolute top-0 left-0 flex size-14 items-center justify-center'>
-              <span className='icon-[mdi--arrow-up-thick]' />
-            </span>
-          </VirtualGamepadButton>
-          <VirtualGamepadButton
-            buttonNames={['right', 'up']}
-            className='absolute top-0 right-0 size-14 rounded-tr-xl ring-1 ring-white/10'
-            title='right,up'
-          >
-            <span className='icon-[mdi--arrow-top-right-thick]' />
-          </VirtualGamepadButton>
-          <VirtualGamepadButton
-            buttonName='left'
-            className='absolute top-14 left-0 h-14 w-21 [clip-path:polygon(0_0,66.6667%_0,100%_50%,66.6667%_100%,0_100%)]'
-            title='left'
-          >
-            <span className='pointer-events-none absolute top-0 left-0 flex size-14 items-center justify-center'>
-              <span className='icon-[mdi--arrow-left-thick]' />
-            </span>
-          </VirtualGamepadButton>
-          <VirtualGamepadButton
-            buttonName='right'
-            className='absolute top-14 right-0 h-14 w-21 [clip-path:polygon(33.3333%_0,100%_0,100%_100%,33.3333%_100%,0_50%)]'
-            title='right'
-          >
-            <span className='pointer-events-none absolute top-0 right-0 flex size-14 items-center justify-center'>
-              <span className='icon-[mdi--arrow-right-thick]' />
-            </span>
-          </VirtualGamepadButton>
-          <VirtualGamepadButton
-            buttonNames={['left', 'down']}
-            className='absolute bottom-0 left-0 size-14 rounded-bl-xl ring-1 ring-white/10'
-            title='left,down'
-          >
-            <span className='icon-[mdi--arrow-bottom-left-thick]' />
-          </VirtualGamepadButton>
-          <VirtualGamepadButton
-            buttonName='down'
-            className='absolute bottom-0 left-14 h-21 w-14 [clip-path:polygon(50%_0,100%_33.3333%,100%_100%,0_100%,0_33.3333%)]'
-            title='down'
-          >
-            <span className='pointer-events-none absolute bottom-0 left-0 flex size-14 items-center justify-center'>
-              <span className='icon-[mdi--arrow-bottom-thick]' />
-            </span>
-          </VirtualGamepadButton>
-          <VirtualGamepadButton
-            buttonNames={['right', 'down']}
-            className='absolute right-0 bottom-0 size-14 rounded-br-xl ring-1 ring-white/10'
-            title='right,down'
-          >
-            <span className='icon-[mdi--arrow-bottom-right-thick]' />
-          </VirtualGamepadButton>
-        </div>
-        <VirtualGamepadButton buttonName='select' className='rounded py-1 text-xs ring ring-white/20'>
-          <span className='icon-[mdi--menu]' />
-          Select
-        </VirtualGamepadButton>
-      </div>
-
-      <div
-        className={twMerge(
-          'bottom-safe right-safe absolute flex flex-col gap-2 p-2',
-          clsx({ hidden: !gamepadVisible }),
-        )}
-      >
-        {puae ? null : (
-          <VirtualGamepadCommandButton
-            command='FAST_FORWARD_HOLD'
-            className='rounded px-2 py-1 ring ring-white/20'
-            title='Fast forward'
-          >
-            <span className='icon-[mdi--fast-forward] size-6' />
-          </VirtualGamepadCommandButton>
-        )}
-        <div className='flex w-full gap-2'>
-          <VirtualGamepadButton buttonName='r2' className='flex-1 rounded px-2 py-1 ring ring-white/20'>
-            R2
-          </VirtualGamepadButton>
-          <VirtualGamepadButton buttonName='r' className='flex-1 rounded px-2 py-1 ring ring-white/20'>
-            R1
-          </VirtualGamepadButton>
-        </div>
-        <div className='grid grid-cols-3 grid-rows-3 *:size-14 *:rounded-full'>
-          <VirtualGamepadButton buttonName='x' className='col-start-2 row-start-1 ring ring-white/20'>
-            X
-          </VirtualGamepadButton>
-          <VirtualGamepadButton buttonName='y' className='col-start-1 row-start-2 ring ring-white/20'>
-            Y
-          </VirtualGamepadButton>
-          <VirtualGamepadButton buttonName='a' className='col-start-3 row-start-2 ring ring-white/20'>
-            A
-          </VirtualGamepadButton>
-          <VirtualGamepadButton buttonName='b' className='col-start-2 row-start-3 ring ring-white/20'>
-            B
-          </VirtualGamepadButton>
-        </div>
-        <VirtualGamepadButton buttonName='start' className='rounded py-1 text-xs ring ring-white/20'>
-          <span className='icon-[mdi--play]' /> Start
-        </VirtualGamepadButton>
       </div>
     </div>
   )
