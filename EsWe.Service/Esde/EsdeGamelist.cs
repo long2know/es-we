@@ -8,7 +8,7 @@ namespace EsWe.Service;
 
 internal static class EsdeGamelist
 {
-    private const int MaxBytes = 32 * 1024 * 1024;
+    internal const int MaxBytes = 32 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
     private static readonly Dictionary<string, string> TextFields = new(StringComparer.Ordinal)
     {
@@ -114,7 +114,7 @@ internal static class EsdeGamelist
             throw new InvalidDataException("Missing ES-DE gameList");
     }
 
-    private static string? GamePath(string? path)
+    internal static string? GamePath(string? path)
     {
         if (path == null)
             return null;
@@ -167,6 +167,43 @@ internal static class EsdeGamelist
             }
         }
         return metadata;
+    }
+
+    internal static JsonObject SelectedFields(JsonObject selected)
+    {
+        static ApiError Invalid() => new(400, "Invalid ES-DE metadata");
+
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, key) in TextFields)
+        {
+            if (selected[key] == null) continue;
+            if (selected[key] is not JsonValue value || !value.TryGetValue<string>(out var text) ||
+                text.Length > (name == "desc" ? 65_536 : 4096))
+                throw Invalid();
+            try
+            {
+                fields[name] = XmlConvert.VerifyXmlChars(text);
+            }
+            catch (XmlException)
+            {
+                throw Invalid();
+            }
+        }
+        if (selected["gamePlayers"] is { } players)
+        {
+            if (!int.TryParse(players.ToJsonString(), CultureInfo.InvariantCulture, out var count) || count is < 1 or > 999)
+                throw Invalid();
+            fields["players"] = XmlConvert.ToString(count);
+        }
+        if (selected["gameReleaseDate"] is { } release)
+        {
+            if (!long.TryParse(release.ToJsonString(), CultureInfo.InvariantCulture, out var date) ||
+                date < DateTimeOffset.MinValue.ToUnixTimeMilliseconds() || date > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())
+                throw Invalid();
+            fields["releasedate"] = DateTimeOffset.FromUnixTimeMilliseconds(date)
+                .ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture);
+        }
+        return Metadata(fields);
     }
 
     internal static byte[] Write(IEnumerable<(string Path, JsonObject Metadata)> games)

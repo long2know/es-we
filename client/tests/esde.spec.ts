@@ -1,0 +1,356 @@
+import { readFile, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import type { ScraperMatches, ScraperProvider } from '../src/api/esde.ts'
+import type { Rom } from '../src/api/models.ts'
+import { checkExport, checkMounted, file, getGame, json, mediaFile, mounted, publicContent, scraper } from './esde/artifacts.ts'
+import { credentials, selectedCover, sourceCover, video } from './esde/fixture.ts'
+
+const fixture = process.env.ESWE_ESDE_FIXTURE
+test.skip(!fixture, 'Requires the disposable mounts and private HTTPS providers from tests/esde/docker.sh')
+
+const localEnv = process.env.ESWE_ESDE_LOCAL_ENV === '1'
+const configured = { screenscraper: true, thegamesdb: true }
+const batch = { provider: 'thegamesdb', system: 'Famicom', missingOnly: true, assets: ['metadata', 'covers'], overwrite: [] }
+
+test.beforeEach(async ({ page }) => {
+  // Kestrel is HTTP loopback. No provider, artwork CDN or emulator CDN access
+  // from Chromium is required to exercise the handoff to Classic.
+  await page.route(/^https:\/\//u, route => route.abort())
+})
+
+async function account(api: APIRequestContext, action: 'register' | 'login', username = 'Operator') {
+  const response = await api.post(`api/v1/auth/${action}`, { form: { username, password: basename(fixture!) } })
+  expect(response.status(), `${action} ${username}`).toBe(200)
+  expect((await response.json()).user.username).toBe(username)
+}
+
+async function indexed(api: APIRequestContext, networkAllowed: boolean) {
+  await expect.poll(async () => json(await api.get(mounted))).toMatchObject({
+    indexed: 3, running: false, networkAllowed, automaticMetadataEnabled: false, lastSuccessfulScanAt: expect.any(String),
+  })
+}
+
+test('offline setup, write-only credentials and admin guards @provision', async ({ page, request }) => {
+  await account(request, 'register')
+  await indexed(request, false)
+  await json(await request.post('api/v1/preference', { data: { ui: { platforms: ['nes', 'gb'] } } }))
+  const settings = await json(await request.get(`${scraper}/settings`))
+  expect(settings.configured).toEqual({ screenscraper: false, thegamesdb: false })
+  expect(settings.systems).toContainEqual({ system: 'Famicom', platform: 'nes' })
+  const response = await request.patch(`${scraper}/settings`, {
+    data: { ...credentials, provider: 'thegamesdb', language: 'en', region: 'us' },
+  })
+  if (localEnv) expect(await json(response, 503)).toMatchObject({ code: 'scraper-permissions' })
+  else expect(await json(response)).toMatchObject({ configured, networkAllowed: false })
+
+  await account(page.request, 'register', 'Reader')
+  for (const [method, route] of [
+    ['GET', 'scraper/settings'], ['PATCH', 'scraper/settings'], ['POST', 'scraper/search'],
+    ['GET', 'scraper/preview/unknown'], ['POST', 'scraper/apply'], ['POST', 'scraper/jobs'],
+    ['GET', 'scraper/jobs/unknown/events'], ['GET', 'esde/diff'], ['GET', 'esde/export.zip'],
+  ]) {
+    const response = await page.request.fetch(`${mounted}/${route}`, { method })
+    expect(await json(response, 403)).toMatchObject({ message: 'Forbidden' })
+  }
+  await page.goto('library')
+  await page.getByTestId('esde-toggle').click()
+  await expect(page.getByTestId('esde-carousel')).toBeVisible()
+  await expect(page.getByTestId('esde-tools')).toHaveCount(0)
+})
+
+function installPad() {
+  const pad = {
+    axes: [0, 0, 0, 0], connected: true, id: 'Synthetic controller', index: 0, mapping: 'standard', timestamp: 0,
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
+  }
+  Object.defineProperty(navigator, 'getGamepads', { value: () => [pad, null, null, null] })
+}
+
+async function pressPad(page: Page, button: number) {
+  await page.evaluate(async index => {
+    const pad = navigator.getGamepads()[0]!
+    for (const pressed of [true, false]) {
+      Object.assign(pad.buttons[index], { pressed, touched: pressed, value: Number(pressed) })
+      Object.assign(pad, { timestamp: performance.now() })
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    }
+  }, button)
+}
+
+async function browse(page: Page, game: Rom) {
+  await page.addInitScript(installPad)
+  await page.goto('library')
+  await expect(page.getByTestId('esde-carousel')).toHaveCount(0)
+  await page.getByTestId('esde-toggle').click()
+  const system = page.locator('[data-testid=esde-system][aria-current=true]')
+  await expect(page.getByTestId('esde-system')).toHaveCount(2)
+  const first = await system.getAttribute('data-platform')
+  await page.keyboard.press('ArrowRight')
+  await expect(system).toHaveAttribute('data-platform', first === 'nes' ? 'gb' : 'nes')
+  await pressPad(page, 14)
+  await expect(system).toHaveAttribute('data-platform', first!)
+  if (first !== 'nes') await page.keyboard.press('ArrowRight')
+  await expect(system).toHaveAttribute('data-platform', 'nes')
+  await pressPad(page, 0)
+  await expect(page).toHaveURL('library/platform/nes')
+
+  const current = page.locator('[data-testid=esde-game][aria-current=true]')
+  await expect(page.getByTestId('esde-game')).toHaveCount(2)
+  await expect(current).toHaveText(/Amber Station|Zinc Harbor/u)
+  if (await current.getAttribute('data-rom-id') !== game.id) await page.keyboard.press('ArrowDown')
+  await expect(current).toContainText('Amber Station')
+  await page.keyboard.press('ArrowDown')
+  await expect(current).toContainText('Zinc Harbor')
+  await pressPad(page, 12)
+  await expect(current).toHaveAttribute('data-rom-id', game.id)
+  await expect(page.getByTestId('esde-gamelist')).toHaveAttribute('data-view', 'detailed')
+  for (const mode of ['video', 'grid', 'basic', 'detailed']) {
+    if (mode === 'grid') await pressPad(page, 2)
+    else await page.keyboard.press('v')
+    await expect(page.getByTestId('esde-gamelist')).toHaveAttribute('data-view', mode)
+    await expect(page.getByTestId('esde-theme')).toHaveAttribute('data-view', mode)
+    await expect(current).toHaveAttribute('data-rom-id', game.id)
+    if (mode === 'video') {
+      await expect(page.getByTestId('esde-gamelist').locator('.esde-video')).toHaveCount(0)
+      await expect(page.getByTestId('esde-gamelist').locator('img.esde-image').first()).toBeVisible()
+    }
+  }
+  await pressPad(page, 1)
+  await expect(system).toHaveAttribute('data-platform', 'nes')
+  await page.keyboard.press('Enter')
+  await expect(current).toHaveAttribute('data-rom-id', game.id)
+  await pressPad(page, 9)
+  await expect(page.getByTestId('esde-tools')).toBeFocused()
+  await pressPad(page, 0)
+  await expect(page.getByTestId('scraper-search')).toBeEnabled()
+}
+
+async function submit(page: Page, id: string, path: string, status = 200) {
+  const [response] = await Promise.all([page.waitForResponse(`${scraper}/${path}`), page.getByTestId(id).click()])
+  return { result: await json(response, status), input: response.request().postDataJSON() }
+}
+
+async function chooseProvider(page: Page, provider: ScraperProvider) {
+  await page.getByTestId('esde-tab-settings').click()
+  for (const name of Object.keys(credentials)) await expect(page.locator(`input[name=${name}]`)).toHaveValue('')
+  const choice = page.locator('select[name=provider]')
+  const other = provider === 'screenscraper' ? 'thegamesdb' : 'screenscraper'
+  // On a non-POSIX local volume, a failed change must keep the environment
+  // default. The Docker gate always requires both switches to be persisted.
+  await expect(choice).toHaveValue(localEnv ? provider : other)
+  const next = localEnv ? other : provider
+  await choice.selectOption(next)
+  const [saved] = await Promise.all([
+    page.waitForResponse(`${scraper}/settings`),
+    page.getByTestId('scraper-settings').click(),
+  ])
+  expect(saved.request().method()).toBe('PATCH')
+  expect(saved.request().postDataJSON()).toEqual({ provider: next, language: 'en', region: 'us' })
+  if (localEnv) {
+    expect(saved.status()).toBe(503)
+    await expect(page.getByRole('alert')).toContainText('owner-only file permissions')
+  } else {
+    expect(await json(saved)).toMatchObject({ provider, networkAllowed: true, configured })
+    await expect(page.getByText('Scraper settings saved.')).toBeVisible()
+  }
+}
+
+async function playing(locator: Locator) {
+  await expect(locator).toBeVisible()
+  await expect.poll(() => locator.evaluate((element: HTMLVideoElement) => ({
+    width: element.videoWidth, height: element.videoHeight, advancing: element.currentTime > 0 && !element.paused,
+  }))).toEqual({ width: 32, height: 24, advancing: true })
+}
+
+async function interactiveMatch(page: Page, rom: Rom) {
+  await chooseProvider(page, 'screenscraper')
+  await page.getByTestId('esde-tab-match').click()
+  const automatic = await submit(page, 'scraper-search', 'search')
+  expect(automatic.input).toEqual({ provider: 'screenscraper', romId: rom.id })
+  expect(automatic.result.candidates).toHaveLength(1)
+  await page.locator('input[name=query]').fill('Harbor & Lights')
+  const { result }: { result: ScraperMatches } = await submit(page, 'scraper-search', 'search')
+  expect(result.existing.sort()).toEqual(['covers', 'metadata', 'screenshots'])
+  const candidates = page.getByTestId('scraper-candidate')
+  await expect(candidates.filter({ hasText: 'Harbor & Lights' })).toHaveCount(2)
+  await candidates.filter({ hasText: 'Amber Workshop' }).click()
+  await expect(page.getByTestId('scraper-details')).toContainText('Earlier edition.')
+  const selected = candidates.filter({ hasText: 'Teal Workshop' })
+  await selected.click()
+  await expect(selected).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('scraper-details')).toContainText('Listen & play.')
+  const choice = result.candidates.find(item => item.metadata.gameDeveloper === 'Teal Workshop')!
+  for (const [kind, expected] of [['covers', selectedCover], ['videos', video]] as const) {
+    const previewId = choice.media.find(item => item.kind === kind)?.previewId
+    expect(previewId).toBeTruthy()
+    const path = `${scraper}/preview/${previewId}`
+    const preview = page.getByTestId(`scraper-preview-${kind}`)
+    await expect(preview).toHaveAttribute('src', new URL(path, process.env.ESWE_TEST_URL + '/').href)
+    expect(await (await page.request.get(path)).body()).toEqual(expected)
+    if (kind === 'videos') {
+      await preview.focus()
+      await pressPad(page, 0)
+      await playing(preview)
+    } else {
+      await expect.poll(() => preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(8)
+    }
+  }
+  await page.getByTestId('scraper-asset-screenshots').uncheck()
+  for (const kind of ['metadata', 'covers']) {
+    const overwrite = page.getByTestId(`scraper-overwrite-${kind}`)
+    await expect(overwrite).not.toBeChecked()
+    await overwrite.check()
+  }
+  const applied = await submit(page, 'scraper-apply', 'apply')
+  expect(applied.input).toMatchObject({ romId: rom.id, snapshot: result.snapshot, candidateId: choice.candidateId })
+  expect(applied.input.assets.sort()).toEqual(['covers', 'metadata', 'videos'])
+  expect(applied.input.overwrite.sort()).toEqual(['covers', 'metadata'])
+  expect(applied.result.written.sort()).toEqual(['covers', 'metadata', 'videos'])
+  await expect(page.getByTestId('scraper-candidate')).toHaveCount(0)
+  await checkMounted(page.request)
+  expect(mediaFile(await getGame(page.request), 'screenshots')).toBe(mediaFile(rom, 'screenshots'))
+  expect((await page.request.get(mediaFile(rom, 'covers'))).status()).toBe(404)
+}
+
+async function runBatch(page: Page) {
+  await chooseProvider(page, 'thegamesdb')
+  await page.getByTestId('esde-tab-batch').click()
+  await page.locator('select[name=system]').selectOption('Famicom')
+  await expect(page.getByTestId('scraper-missing-only')).toBeChecked()
+  await expect(page.getByTestId('scraper-overwrite-covers')).toBeDisabled()
+  const [stream, started] = await Promise.all([
+    page.waitForResponse(response => response.request().resourceType() === 'eventsource'),
+    submit(page, 'scraper-batch', 'jobs', 202),
+  ])
+  const events = `${scraper}/jobs/${started.result.jobId}/events`
+  const progress = page.getByTestId('scraper-progress')
+  try {
+    expect(started.input).toEqual(batch)
+    expect(stream.url()).toBe(new URL(events, process.env.ESWE_TEST_URL + '/').href)
+    expect(stream.headers()['content-type']).toContain('text/event-stream')
+    await expect(progress).toHaveAttribute('data-state', 'running')
+    await expect(progress).toContainText(/Processed: [01] \/ 2/u)
+    await json(await page.request.post(`${scraper}/jobs`, { data: batch }), 409)
+  } finally {
+    await writeFile(join(fixture!, 'control/release'), 'release')
+  }
+  await expect(progress).toHaveAttribute('data-state', 'completed')
+  await expect(progress).toContainText('Processed: 2 / 2')
+  const late = await page.request.get(events, { timeout: 5000 })
+  expect(late.headers()['content-type']).toContain('text/event-stream')
+  const body = await late.text()
+  publicContent(body, 'Late subscriber')
+  const messages = body.split(/\r?\n/u).filter(line => line.startsWith('data:')).map(line => JSON.parse(line.slice(5)))
+  expect(messages).toEqual([{ state: 'completed', total: 2, processed: 2, written: 1, skipped: 1, errors: 0 }])
+}
+
+async function previewChanges(page: Page) {
+  const diff = page.getByTestId('esde-diff')
+  await expect(diff).toContainText('gamelists/Famicom/gamelist.xml')
+  await diff.getByTestId('esde-diff-games').click()
+  const preview = page.getByTestId('esde-diff-preview')
+  const title = preview.locator('[data-field=gameName]').filter({ hasText: 'Amber Station' })
+  await expect(title.getByTestId('esde-diff-before')).toContainText('Amber Station')
+  await expect(title.getByTestId('esde-diff-after')).toContainText('Harbor & Lights')
+
+  const rom = await getGame(page.request)
+  const base = process.env.ESWE_TEST_URL + '/'
+  await diff.locator('[data-change=modified] [data-testid=esde-diff-media][data-kind=covers]').click()
+  const image = preview.getByTestId('esde-diff-image')
+  await expect(image).toBeVisible()
+  await expect.poll(() => image.evaluate((item: HTMLImageElement) => ({
+    src: item.currentSrc, width: item.naturalWidth,
+  }))).toEqual({ src: new URL(mediaFile(rom, 'covers'), base).href, width: 8 })
+  await diff.locator('[data-testid=esde-diff-media][data-kind=videos]').click()
+  const clip = preview.getByTestId('esde-diff-video')
+  await clip.evaluate((item: HTMLVideoElement) => item.play())
+  await playing(clip)
+  expect(await clip.evaluate((item: HTMLVideoElement) => item.currentSrc)).toBe(new URL(mediaFile(rom, 'videos'), base).href)
+}
+
+test('controller browsing, interactive match and Classic launch handoff @scrape', async ({ page }) => {
+  const providerRequests: string[] = []
+  page.on('request', request => {
+    const host = new URL(request.url()).hostname
+    if (/screenscraper\.fr|thegamesdb\.net/iu.test(host)) providerRequests.push(host)
+  })
+  await account(page.request, 'login')
+  await indexed(page.request, true)
+  const rom = await getGame(page.request)
+  expect(rom.gameName).toBe('Amber Station')
+  expect(await (await page.request.get(mediaFile(rom, 'covers'))).body()).toEqual(sourceCover)
+  await test.step('Browse systems and all four modes with keyboard and Gamepad API', () => browse(page, rom))
+  await test.step('Preview both media types, then explicitly replace only the chosen assets', () => interactiveMatch(page, rom))
+  await page.getByTestId('esde-tools-close').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await test.step('Play the overlay preview and hand off to the original Classic launch route', async () => {
+    const current = page.locator('[data-testid=esde-game][aria-current=true]')
+    await expect(current).toContainText('Harbor & Lights')
+    await page.getByTestId('esde-view').click()
+    await expect(page.getByTestId('esde-gamelist')).toHaveAttribute('data-view', 'video')
+    await playing(page.getByTestId('esde-gamelist').locator('video.esde-video'))
+    const href = await current.getAttribute('href')
+    await page.getByTestId('esde-toggle').click()
+    await expect(page.getByTestId('esde-gamelist')).toHaveCount(0)
+    await expect(page.getByRole('main').locator(`a[href="${href}"]`).first()).toBeVisible()
+    await page.getByTestId('esde-toggle').click()
+    await expect(current).toHaveAttribute('data-rom-id', rom.id)
+    const [download] = await Promise.all([
+      page.waitForResponse(file(rom.fileId)),
+      page.waitForRequest('**/fceumm_libretro.zip'),
+      page.keyboard.press('Enter'),
+    ])
+    expect(download.status()).toBe(200)
+    expect(new URL(page.url()).searchParams.get('rom_id')).toBe(rom.id)
+    await expect(page.getByRole('heading', { name: 'Harbor & Lights', level: 1 })).toBeVisible()
+    await expect(page.getByTestId('esde-tools')).toBeVisible()
+  })
+  expect(providerRequests).toEqual([])
+  publicContent(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])), 'Browser storage')
+})
+
+test('fill gaps across the system and download the desktop changes @batch', async ({ page }) => {
+  await account(page.request, 'login')
+  await indexed(page.request, true)
+  await page.goto('library/platform/nes')
+  await page.getByTestId('esde-toggle').click()
+  await page.getByTestId('esde-tools').click()
+  await test.step('Fill the other game and replay terminal SSE to a late subscriber', () => runBatch(page))
+  await test.step('Download and inspect changes for the real folder, not its platform alias', async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/esde/diff')),
+      page.getByTestId('esde-tab-export').click(),
+    ])
+    expect(new URL(response.url()).searchParams.get('preview')).toBe('1')
+    await json(response)
+    await page.locator('select[name=system]').selectOption('Famicom')
+    await previewChanges(page)
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('esde-export').click()])
+    expect(download.suggestedFilename()).toMatch(/\.zip$/iu)
+    await checkExport(page, await readFile(await download.path()))
+  })
+})
+
+test('offline restart retains the overlay and rejects outbound operations @restart', async ({ page }) => {
+  const api = page.request
+  await account(api, 'login')
+  await indexed(api, false)
+  expect(await json(await api.get(`${scraper}/settings`))).toMatchObject({
+    configured, provider: 'thegamesdb', networkAllowed: false,
+  })
+  const { id: romId } = await getGame(api)
+  for (const [route, data] of [
+    ['search', { provider: 'screenscraper', romId }],
+    ['apply', { romId, candidateId: 'expired', snapshot: 'expired', assets: ['metadata'], overwrite: [] }],
+    ['jobs', batch],
+  ] as const) {
+    const blocked = await json(await api.post(`${scraper}/${route}`, { data }), 403)
+    expect(blocked.message).toContain('disabled by server policy')
+  }
+  await json(await api.get(`${scraper}/preview/expired`), 403)
+  await checkMounted(api)
+  const zip = await api.get(`${mounted}/esde/export.zip`)
+  expect(zip.headers()['content-type']).toContain('application/zip')
+  await checkExport(page, await zip.body())
+})

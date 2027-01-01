@@ -17,6 +17,7 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
     private readonly Lock _work = new();
     private readonly SemaphoreSlim _reschedule = new(0, 1);
     private TaskCompletionSource<bool>? _scan;
+    private TaskCompletionSource<bool>? _afterScan;
     private Task _metadataJob = Task.CompletedTask;
     private CancellationToken _stopping = lifetime.ApplicationStopping;
     private const string SelectSettings = "SELECT * FROM mounted_library_settings WHERE id = 1";
@@ -95,7 +96,11 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
         finally
         {
-            lock (_work) _scan?.TrySetResult(false);
+            lock (_work)
+            {
+                _scan?.TrySetResult(false);
+                _afterScan?.TrySetResult(false);
+            }
         }
     }
 
@@ -131,13 +136,13 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         }
     }
 
-    private TaskCompletionSource<bool> NewScan()
+    private TaskCompletionSource<bool> NewScan(TaskCompletionSource<bool>? pending = null)
     {
         _snapshot = _snapshot with { Started = ScanTime(), Running = true, Error = null };
-        return new(TaskCreationOptions.RunContinuationsAsynchronously);
+        return pending ?? new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private TaskCompletionSource<bool> RequestScan()
+    private TaskCompletionSource<bool> RequestScan(bool afterCurrent = false)
     {
         lock (_work)
         {
@@ -147,6 +152,8 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
                 _scan = NewScan();
                 if (_reschedule.CurrentCount == 0) _reschedule.Release();
             }
+            else if (afterCurrent)
+                return _afterScan ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
             return _scan;
         }
     }
@@ -171,6 +178,13 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
             _snapshot = result;
             _scan!.SetResult(result.Error == null);
             _scan = null;
+            // A scan already in flight may have read the overlay before the last atomic rename.
+            if (_afterScan != null)
+            {
+                _scan = NewScan(_afterScan);
+                _afterScan = null;
+                if (_reschedule.CurrentCount == 0) _reschedule.Release();
+            }
         }
         if (result.Error == null) ScheduleMetadata(null, false, false, automatic: true);
     }
@@ -180,6 +194,12 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
         if (!await RequestScan().Task)
             throw new ApiError(503, "Mounted scan failed; previous index preserved. See scan status.");
         return Status();
+    }
+
+    internal async Task RefreshEsdeOverlayAsync(CancellationToken ct)
+    {
+        if (!await RequestScan(afterCurrent: true).Task.WaitAsync(ct))
+            throw new ApiError(503, "Mounted scan failed; previous index preserved. See scan status.");
     }
 
     internal JsonObject UpdateSettings(bool? automatic, int? seconds)

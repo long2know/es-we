@@ -3,6 +3,8 @@ import { generatePath, useLoaderData } from 'react-router'
 import { routes } from '#@/pages/routes.ts'
 import type { loader } from '#@/pages/routes/library-home.tsx'
 import LibraryLayout from '../components/library-layout/library-layout.tsx'
+import { BrowsePage } from '../esde/browse-page.tsx'
+import { useBrowseMode } from '../esde/browse-state.ts'
 import { UploadSelectButton } from '../platform/components/upload-select-button.tsx'
 import { GeneralSection } from './components/general-section.tsx'
 import { HomeEmpty } from './components/home-empty.tsx'
@@ -11,19 +13,24 @@ import { JumpBackInSection } from './components/jump-back-in-section.tsx'
 export function LibraryHomePage() {
   const { t } = useTranslation()
   const { favoriteRoms, newAddedRoms, recentlyLaunchedRoms } = useLoaderData<typeof loader>()
+  const { view } = useBrowseMode()
+
+  if (view) {
+    return <BrowsePage view='system' />
+  }
 
   const isEmpty = newAddedRoms.length === 0
 
   if (isEmpty) {
     return (
-      <LibraryLayout>
+      <LibraryLayout browse>
         <HomeEmpty />
       </LibraryLayout>
     )
   }
 
   return (
-    <LibraryLayout>
+    <LibraryLayout browse>
       <div>
         <JumpBackInSection />
 

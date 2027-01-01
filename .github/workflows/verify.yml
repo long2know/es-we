@@ -197,6 +197,15 @@ jobs:
             (cd client && ESWE_TEST_URL="$url" npm run test:e2e)
           done
 
+      - name: Verify ES-DE scraping and overlays on the same production image
+        shell: bash
+        env:
+          ESWE_IMAGE: es-we:verify
+          EXPECTED_IMAGE_ID: ${{ steps.build.outputs.image-id }}
+        run: |
+          test "$(docker image inspect "$ESWE_IMAGE" --format '{{.Id}}')" = "$EXPECTED_IMAGE_ID"
+          bash client/tests/esde/docker.sh
+
       - name: Save the exact accepted image
         id: archive
         if: github.repository == 'long2know/es-we' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted

@@ -67,7 +67,15 @@ internal sealed partial class MountedLibrary
         var zips = InspectPlaylists(roots.Roms, discovered, _snapshot.FloppyZips, ct);
         ct.ThrowIfCancellationRequested();
         var esde = new EsdeIndex(Options);
-        esde.Scan(discovered.Select(pair => (pair.Key, pair.Value.Platform, pair.Value.Source)));
+        _overlayWrites.Wait(ct);
+        try
+        {
+            esde.Scan(discovered.Select(pair => (pair.Key, pair.Value.Platform, pair.Value.Source)));
+        }
+        finally
+        {
+            _overlayWrites.Release();
+        }
         foreach (var item in discovered.Values)
         {
             ct.ThrowIfCancellationRequested();

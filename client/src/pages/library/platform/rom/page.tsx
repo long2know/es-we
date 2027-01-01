@@ -8,6 +8,7 @@ import { GameButtons } from '../../components/game-buttons/game-buttons.tsx'
 import LibraryLayout from '../../components/library-layout/library-layout.tsx'
 import { PageBreadcrumb } from '../../components/page-breadcrumb.tsx'
 import { RomBackground } from '../../components/rom-background.tsx'
+import { EsdeTools } from '../../esde/tools.tsx'
 import { useIsDemo } from '../../hooks/use-demo.ts'
 import { useViewport } from '../../hooks/use-viewport.ts'
 import { GameCover } from './components/game-cover.tsx'
@@ -52,6 +53,7 @@ export default function RomPage() {
               {currentUser && !isDemo ? (
                 <RomCollectionsDialog key={rom.id} romId={rom.id} userId={currentUser.id} />
               ) : null}
+              {!isDemo && rom.mountedSource?.available ? <EsdeTools key={`esde-${rom.id}`} platform={rom.platform} rom={rom} /> : null}
             </div>
 
             <MountedMetadataRepair key={rom.id} />

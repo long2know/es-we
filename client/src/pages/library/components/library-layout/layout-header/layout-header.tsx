@@ -1,5 +1,5 @@
 import { Select } from '#@/ui/index.ts'
-import { Fragment } from 'react'
+import { Fragment, type PropsWithChildren } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Logo } from '#@/pages/components/logo.tsx'
 import { useGlobalLoaderData } from '#@/pages/hooks/use-global-loader-data.ts'
@@ -9,7 +9,7 @@ import { useNavigationLinks } from '../../../hooks/use-navigation-links.ts'
 import { LayoutMenu } from '../layout-menu/layout-menu.tsx'
 import { HeaderLinkItem } from './header-link-item.tsx'
 
-export function LayoutHeader() {
+export function LayoutHeader({ children }: Readonly<PropsWithChildren>) {
   const { language } = useGlobalLoaderData()
   const navitate = useNavigate()
   const { groups, isActive } = useNavigationLinks()
@@ -33,7 +33,7 @@ export function LayoutHeader() {
           <Logo height='32' width='32' />
         </Link>
 
-        <div className='flex h-5 flex-1 justify-center'>
+        <div className='flex h-5 min-w-0 flex-1 justify-center'>
           <Select.Root onValueChange={handleValueChange} size='2' value={currentRouteName}>
             <Select.Trigger className='text-white!' variant='ghost'>
               <HeaderLinkItem link={currentLink} />
@@ -55,6 +55,7 @@ export function LayoutHeader() {
           </Select.Root>
         </div>
 
+        {children}
         <div className='-mr-3 h-8 w-10'>{isNotLargeScreen ? <LayoutMenu /> : null}</div>
       </header>
       <div className='h-12 w-full bg-(--accent-9) lg:hidden' />

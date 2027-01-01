@@ -23,6 +23,14 @@ services:
         EsWe__DatabasePath: ${ESWE_DATABASE_PATH:-}
         EsWe__EsdeGamelistsDirectory: ${ESWE_ESDE_GAMELISTS_DIRECTORY:-}
         EsWe__EsdeMediaDirectory: ${ESWE_ESDE_MEDIA_DIRECTORY:-}
+        EsWe__ScraperProvider: ${ESWE_SCRAPER_PROVIDER:-}
+        EsWe__ScraperLanguage: ${ESWE_SCRAPER_LANGUAGE:-}
+        EsWe__ScraperRegion: ${ESWE_SCRAPER_REGION:-}
+        EsWe__ScreenScraperDevId: ${ESWE_SCREEN_SCRAPER_DEV_ID:-}
+        EsWe__ScreenScraperDevPassword: ${ESWE_SCREEN_SCRAPER_DEV_PASSWORD:-}
+        EsWe__ScreenScraperUser: ${ESWE_SCREEN_SCRAPER_USER:-}
+        EsWe__ScreenScraperPassword: ${ESWE_SCREEN_SCRAPER_PASSWORD:-}
+        EsWe__TheGamesDbApiKey: ${ESWE_THE_GAMES_DB_API_KEY:-}
         EsWe__AuthMode: ${ESWE_AUTH_MODE:-default}
         EsWe__AuthentikProxySecret: ${ESWE_AUTHENTIK_PROXY_SECRET:-}
         EsWe__AuthentikRequiredGroup: ${ESWE_AUTHENTIK_REQUIRED_GROUP:-}

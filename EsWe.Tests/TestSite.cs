@@ -23,6 +23,7 @@ internal sealed class TestSite : IAsyncDisposable
     public string Database => Path.Combine(Data, "retroassembly.sqlite");
     public string Prefix { get; init; } = "";
     public Dictionary<string, string> Settings { get; } = new();
+    public Dictionary<string, string> EsWeSettings { get; } = new();
     public byte[]? ProviderCertificate { get; init; }
     public string Log => string.Join('\n', output);
 
@@ -170,14 +171,17 @@ internal sealed class TestSite : IAsyncDisposable
         start.Environment["BASE_URL"] = Prefix;
         foreach (var (key, value) in Settings)
             start.Environment[Runtime + key] = value;
+        foreach (var (key, value) in EsWeSettings)
+            start.Environment["EsWe__" + key] = value;
         if (ProviderCertificate is not null)
         {
-            // Only the catalog test loads the local DNS/transport configuration.
+            // Only provider tests load the local DNS/transport configuration.
             start.ArgumentList.Add("exec");
             start.ArgumentList.Add("--depsfile");
             start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "EsWe.Tests.deps.json"));
             start.Environment["ASPNETCORE_HOSTINGSTARTUPASSEMBLIES"] = "EsWe.Tests";
             start.Environment["ESWE_TEST_PROVIDER_CERT"] = Convert.ToBase64String(ProviderCertificate);
+            start.Environment["Logging__LogLevel__System.Net.Http.HttpClient.scraper"] = "Trace";
         }
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "EsWe.Service.dll"));
         start.ArgumentList.Add("--urls");

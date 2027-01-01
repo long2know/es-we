@@ -21,6 +21,9 @@ public sealed class ProviderNetwork : IHostingStartup
         var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256);
         var names = new SubjectAlternativeNameBuilder();
         names.AddDnsName("localhost");
+        names.AddDnsName("api.screenscraper.fr");
+        names.AddDnsName("api.thegamesdb.net");
+        names.AddDnsName("cdn.thegamesdb.net");
         names.AddIpAddress(IPAddress.Loopback);
         request.CertificateExtensions.Add(names.Build());
         return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
@@ -32,15 +35,26 @@ public sealed class ProviderNetwork : IHostingStartup
         if (!host.IsLoopback || host.Scheme != "https") throw new InvalidOperationException("Expected a local TLS provider");
         var cert = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(
             Environment.GetEnvironmentVariable("ESWE_TEST_PROVIDER_CERT")!));
-        builder.ConfigureServices(services => services.PostConfigure<HttpClientFactoryOptions>("mounted-metadata", options =>
+        builder.ConfigureServices(services =>
         {
-            options.HttpClientActions.Add(client => client.DefaultRequestHeaders.Host = "localhost");
-            options.HttpMessageHandlerBuilderActions.Add(chain => chain.PrimaryHandler = new SocketsHttpHandler
+            services.PostConfigure<HttpClientFactoryOptions>("mounted-metadata", options =>
             {
-                AllowAutoRedirect = false,
-                UseCookies = false,
+                options.HttpClientActions.Add(client => client.DefaultRequestHeaders.Host = "localhost");
+                options.HttpMessageHandlerBuilderActions.Add(ResolveLocally);
+            });
+            services.PostConfigure<HttpClientFactoryOptions>("scraper", options =>
+                options.HttpMessageHandlerBuilderActions.Add(ResolveLocally));
+        });
+
+        void ResolveLocally(HttpMessageHandlerBuilder chain)
+        {
+            using var original = (HttpClientHandler)chain.PrimaryHandler;
+            chain.PrimaryHandler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = original.AllowAutoRedirect,
+                UseCookies = original.UseCookies,
                 UseProxy = false,
-                AutomaticDecompression = DecompressionMethods.All,
+                AutomaticDecompression = original.AutomaticDecompression,
                 SslOptions = { CertificateChainPolicy = new X509ChainPolicy
                 {
                     TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { cert }
@@ -59,7 +73,7 @@ public sealed class ProviderNetwork : IHostingStartup
                         throw;
                     }
                 }
-            });
-        }));
+            };
+        }
     }
 }
