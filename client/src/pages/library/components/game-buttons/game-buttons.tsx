@@ -4,65 +4,36 @@ import { attemptAsync } from 'es-toolkit'
 import { type MouseEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useRevalidator } from 'react-router'
-import { getMountedCatalogPlatform, mountedPlaylistFormats } from '#@/constants/mounted-library.ts'
+import { getMountedCatalogPlatform } from '#@/constants/mounted-library.ts'
 import { isAmigaPlatform, platformMap } from '#@/constants/platform.ts'
 import type { GameCorePreference } from '#@/api/models.ts'
 import { useLaunchButton } from '#@/pages/library/atoms.ts'
 import { useEmulator } from '#@/pages/library/components/emulator-portal/hooks/use-emulator.ts'
 import { useFocusIndicator } from '#@/pages/library/hooks/use-focus-indicator.ts'
-import { usePreference } from '#@/pages/library/hooks/use-preference.ts'
 import { useRom } from '#@/pages/library/hooks/use-rom.ts'
 import { getFileUrl } from '#@/pages/library/utils/file.ts'
-import { PuaeBootError } from '#@/pages/library/utils/puae-media.ts'
 import { LaunchButton } from '../../platform/rom/components/launch-button.tsx'
 import { EmulatorPortal } from '../emulator-portal/emulator-portal.tsx'
 import { EmulatorSessionProvider } from '../emulator-portal/emulator-session-provider.tsx'
 import { BioseMissingMessage } from './biose-missing-message.tsx'
 import { GameCoreSelect } from './game-core-select.tsx'
-
-const isAppleMobile = /iphone|ipad|ipod/iu.test(navigator.userAgent)
-const isChromeLike = /chrome/iu.test(navigator.userAgent)
-const isMacLike = /macintosh/iu.test(navigator.userAgent)
-const isAppleMobileDesktopMode =
-  !isChromeLike && isMacLike && /safari/iu.test(navigator.userAgent) && screen.height <= 1366
-const mayNeedsUserInteraction = isAppleMobile || isAppleMobileDesktopMode
+import { needsLaunchGesture, useLaunchError, useMissingBioses, useUnsupportedReason } from './launch-checks.ts'
 
 export function GameButtons({ gameCorePreference }: Readonly<{ gameCorePreference?: GameCorePreference | null }>) {
   const rom = useRom()
   const { t } = useTranslation()
   const [isChangingCore, setIsChangingCore] = useState(false)
+  const unsupportedReason = useUnsupportedReason()
 
   const platformName = t(platformMap[rom.platform].displayNameI18nKey)
 
-  if (rom.mountedSource?.unsupportedReason) {
-    const { playlistIssue, unsupportedReason } = rom.mountedSource
-    const playlist = mountedPlaylistFormats[rom.platform]
-    const formats = playlist?.extensions.map((extension) => extension.slice(1).toUpperCase()).join(' / ')
-    const amiga = isAmigaPlatform(rom.platform)
-    const format = amiga ? t('mountedLibrary.amigaPlaylistFormats', { formats }) : formats
-    let reason = unsupportedReason
-    if (rom.platform === 'cdtv') {
-      reason = t('error.amigaCDTV')
-    } else if (amiga && /\.ipf$/iu.test(rom.fileName)) {
-      reason = t('error.amigaIPF')
-    } else if (amiga && /\.(?:iso|chd|ccd|cue|gdi)$/iu.test(rom.fileName)) {
-      reason = t('error.amigaCD32')
-    }
+  if (unsupportedReason) {
     return (
       <Callout.Root>
         <Callout.Icon>
           <span className='icon-[mdi--warning]' />
         </Callout.Icon>
-        <Callout.Text>
-          {playlistIssue
-            ? t(`mountedLibrary.playlist${playlistIssue.code}`, {
-                extension: amiga ? format : playlist?.extension,
-                format,
-                line: playlistIssue.line,
-                maxDiscs: playlist?.maxDiscs,
-              })
-            : reason}
-        </Callout.Text>
+        <Callout.Text>{unsupportedReason}</Callout.Text>
       </Callout.Root>
     )
   }
@@ -97,14 +68,12 @@ export function GameButtons({ gameCorePreference }: Readonly<{ gameCorePreferenc
 }
 
 function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boolean }>) {
-  const rom = useRom()
   const { t } = useTranslation()
   const { state: revalidationState } = useRevalidator()
   const {
     error,
     isPreparing,
     launch,
-    playlist,
     playlistStartFailed,
     prepare,
     resumeState: state,
@@ -112,15 +81,9 @@ function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boole
   } = useEmulator()
   const [, setLaunchButton] = useLaunchButton()
   const { syncStyle } = useFocusIndicator()
-  const { preference } = usePreference()
   const isPending = isPreparing || isChangingCore || revalidationState !== 'idle'
-
-  const { bioses } = preference.emulator.platform[rom.platform]
-
-  const expectedBioses = platformMap[rom.platform].bioses
-  const missingBioses = expectedBioses?.filter(
-    (bios) => bios.required && !bioses?.some((b) => b.fileName === bios.name),
-  )
+  const missingBioses = useMissingBioses()
+  const launchError = useLaunchError(error, playlistStartFailed)
 
   function handleClickCommon(event: MouseEvent<HTMLButtonElement>) {
     const button = event.currentTarget
@@ -132,7 +95,7 @@ function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boole
   }
 
   async function handleClickContinue(event: MouseEvent<HTMLButtonElement>) {
-    if (isPending || (mayNeedsUserInteraction && !event?.clientX && !event?.clientY)) {
+    if (isPending || (needsLaunchGesture && !event?.clientX && !event?.clientY)) {
       event.preventDefault()
       event.stopPropagation()
       return
@@ -143,7 +106,7 @@ function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boole
   }
 
   async function handleClickStart(event: MouseEvent<HTMLButtonElement>) {
-    if (isPending || (mayNeedsUserInteraction && !event?.clientX && !event?.clientY)) {
+    if (isPending || (needsLaunchGesture && !event?.clientX && !event?.clientY)) {
       event.preventDefault()
       event.stopPropagation()
       return
@@ -164,21 +127,13 @@ function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boole
   }
 
   if (!isPending && (error || playlistStartFailed)) {
-    const preparationError = playlist ? 'error.failedToChangeDisc' : 'error.failedToLoadEmulator'
-    const startError = isAmigaPlatform(rom.platform)
-      ? 'error.failedToStartAmigaPlaylist'
-      : 'error.failedToStartPlaylist'
     return (
       <div
         className='flex min-h-16 w-full items-center justify-center gap-2 rounded bg-(--accent-3) p-2 lg:w-80'
         role='alert'
       >
         <span className='icon-[mdi--warning-decagram] shrink-0' />
-        <span className='text-sm opacity-60'>
-          {error instanceof PuaeBootError
-            ? t(error.key, { detail: error.detail })
-            : t(playlistStartFailed ? startError : preparationError)}
-        </span>
+        <span className='text-sm opacity-60'>{launchError}</span>
         <Button onClick={handleClickRetry} size='1' type='button'>
           <span className='icon-[mdi--reload]' />
           {t('common.retry')}
@@ -198,7 +153,7 @@ function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boole
                 ? 'icon-[svg-spinners--180-ring]'
                 : [
                     'size-6',
-                    mayNeedsUserInteraction ? 'icon-[mdi--gesture-touch]' : 'icon-[mdi--arrow-u-right-top-bold]',
+                    needsLaunchGesture ? 'icon-[mdi--gesture-touch]' : 'icon-[mdi--arrow-u-right-top-bold]',
                   ],
             )}
           />
@@ -228,7 +183,7 @@ function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boole
             'absolute left-10',
             isPending
               ? 'icon-[svg-spinners--180-ring]'
-              : ['size-6', mayNeedsUserInteraction ? 'icon-[mdi--gesture-touch]' : 'icon-[mdi--play]'],
+              : ['size-6', needsLaunchGesture ? 'icon-[mdi--gesture-touch]' : 'icon-[mdi--play]'],
           )}
         />
         <span className='flex-1 text-2xl font-semibold'>{t('emulator.start')}</span>

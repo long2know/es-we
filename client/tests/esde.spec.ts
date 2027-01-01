@@ -5,6 +5,7 @@ import type { ScraperMatches, ScraperProvider } from '../src/api/esde.ts'
 import type { Rom } from '../src/api/models.ts'
 import { checkExport, checkMounted, file, getGame, json, mediaFile, mounted, publicContent, scraper } from './esde/artifacts.ts'
 import { credentials, selectedCover, sourceCover, video } from './esde/fixture.ts'
+import { installPad, pressPad } from './esde/gamepad.ts'
 
 const fixture = process.env.ESWE_ESDE_FIXTURE
 test.skip(!fixture, 'Requires the disposable mounts and private HTTPS providers from tests/esde/docker.sh')
@@ -14,8 +15,8 @@ const configured = { screenscraper: true, thegamesdb: true }
 const batch = { provider: 'thegamesdb', system: 'Famicom', missingOnly: true, assets: ['metadata', 'covers'], overwrite: [] }
 
 test.beforeEach(async ({ page }) => {
-  // Kestrel is HTTP loopback. No provider, artwork CDN or emulator CDN access
-  // from Chromium is required to exercise the handoff to Classic.
+  // Keep the private provider run offline. The blocked core exercises launch
+  // recovery here; library.spec.ts plays the real cartridge with FCEUmm.
   await page.route(/^https:\/\//u, route => route.abort())
 })
 
@@ -59,26 +60,6 @@ test('offline setup, write-only credentials and admin guards @provision', async 
   await expect(page.getByTestId('esde-tools')).toHaveCount(0)
 })
 
-function installPad() {
-  const pad = {
-    axes: [0, 0, 0, 0], connected: true, id: 'Synthetic controller', index: 0, mapping: 'standard', timestamp: 0,
-    buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
-  }
-  Object.defineProperty(navigator, 'getGamepads', { value: () => [pad, null, null, null] })
-}
-
-async function pressPad(page: Page, button: number, state: 'tap' | 'down' | 'up' = 'tap') {
-  await page.evaluate(async ({ index, state }) => {
-    const pad = navigator.getGamepads()[0]!
-    for (const pressed of state === 'tap' ? [true, false] : [state === 'down']) {
-      Object.assign(pad.buttons[index], { pressed, touched: pressed, value: Number(pressed) })
-      Object.assign(pad, { timestamp: performance.now() })
-      // Poll once per edge. Holding across two slow frames can trigger directional repeat.
-      if (state === 'tap') await new Promise<number>(resolve => requestAnimationFrame(resolve))
-    }
-  }, { index: button, state })
-}
-
 async function browse(page: Page, game: Rom) {
   await page.addInitScript(installPad)
   await page.goto('library')
@@ -87,6 +68,8 @@ async function browse(page: Page, game: Rom) {
   const system = page.locator('[data-testid=esde-system][aria-current=true]')
   await expect(page.getByTestId('esde-system')).toHaveCount(2)
   await expect(system).toBeFocused()
+  const hint = page.locator('.esde-hints > span').first()
+  await expect(hint).toHaveText('A Confirm')
   const first = await system.getAttribute('data-platform')
   await page.keyboard.press('ArrowRight')
   await expect(system).toHaveAttribute('data-platform', first === 'nes' ? 'gb' : 'nes')
@@ -100,6 +83,7 @@ async function browse(page: Page, game: Rom) {
 
   const current = page.locator('[data-testid=esde-game][aria-current=true]')
   await expect(page.getByTestId('esde-game')).toHaveCount(2)
+  await expect(hint).toHaveText('A Start')
   await expect(current).toHaveText(/Amber Station|Zinc Harbor/u)
   if (await current.getAttribute('data-rom-id') !== game.id) await page.keyboard.press('ArrowDown')
   await expect(current).toContainText('Amber Station')
@@ -313,7 +297,7 @@ test('carousel keeps mixed-input focus across a stale scroll end and a stalled f
   await expect(systems.first()).toBeFocused()
 })
 
-test('controller browsing, interactive match and Classic launch handoff @scrape', async ({ page }) => {
+test('controller browsing, interactive match and recovery from an unavailable core @scrape', async ({ page }) => {
   const providerRequests: string[] = []
   page.on('request', request => {
     const host = new URL(request.url()).hostname
@@ -328,7 +312,7 @@ test('controller browsing, interactive match and Classic launch handoff @scrape'
   await test.step('Preview both media types, then explicitly replace only the chosen assets', () => interactiveMatch(page, rom))
   await page.getByTestId('esde-tools-close').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await test.step('Play the overlay preview and hand off to the original Classic launch route', async () => {
+  await test.step('Play the overlay in Video mode and recover in ES-DE when the core is offline', async () => {
     const current = page.locator('[data-testid=esde-game][aria-current=true]')
     await expect(current).toContainText('Harbor & Lights')
     await page.getByTestId('esde-view').click()
@@ -347,6 +331,15 @@ test('controller browsing, interactive match and Classic launch handoff @scrape'
     ])
     expect(download.status()).toBe(200)
     expect(new URL(page.url()).searchParams.get('rom_id')).toBe(rom.id)
+    await expect(page.getByTestId('esde-player').getByRole('alert')).toBeVisible()
+    await expect(page.locator('.library-layout, .launch-button, canvas#canvas')).toHaveCount(0)
+    await pressPad(page, 1)
+    await expect(page).toHaveURL('library/platform/nes')
+    await expect(current).toHaveAttribute('data-rom-id', rom.id)
+    await expect(current).toBeFocused()
+
+    // Opening the link without the ES-DE activation must still offer Classic details.
+    await page.goto(href!)
     await expect(page.getByRole('heading', { name: 'Harbor & Lights', level: 1 })).toBeVisible()
     await expect(page.getByTestId('esde-tools')).toBeVisible()
   })
@@ -374,6 +367,84 @@ test('fill gaps across the system and download the desktop changes @batch', asyn
     expect(download.suggestedFilename()).toMatch(/\.zip$/iu)
     await checkExport(page, await readFile(await download.path()))
   })
+})
+
+test('Detailed shows art immediately, delays live video per selection and falls back on failure @restart', async ({
+  baseURL,
+  page,
+}) => {
+  await account(page.request, 'login')
+  await indexed(page.request, false)
+  const rom = await getGame(page.request)
+  const still = new URL(mediaFile(rom, 'screenshots'), baseURL).href
+  const source = new URL(mediaFile(rom, 'videos'), baseURL).href
+  await page.clock.install()
+  await page.goto('library/platform/nes')
+  await page.getByTestId('esde-toggle').click()
+  const list = page.getByTestId('esde-gamelist')
+  const title = list.locator('.esde-title')
+  const image = list.locator('.esde-artwork img.esde-image')
+  const clip = list.locator('.esde-artwork video.esde-video')
+  await expect(list).toHaveAttribute('data-view', 'detailed')
+  await page.keyboard.press('End')
+  await expect(title).toHaveText('Zinc Harbor')
+  await page.clock.pauseAt(Date.now() + 5000)
+
+  const requests: string[] = []
+  page.on('request', request => {
+    if (request.url() === source) requests.push(request.url())
+  })
+  await page.keyboard.press('Home')
+  await expect(title).toHaveText('Harbor & Lights')
+  await expect(list.locator('.esde-facts')).toContainText('Teal Workshop')
+  await expect(list.locator('.esde-description')).toHaveText('Listen & play.')
+  await expect(image).toBeVisible()
+  await expect.poll(() => image.evaluate((item: HTMLImageElement) => ({
+    src: item.currentSrc, width: item.naturalWidth,
+  }))).toEqual({ src: still, width: 8 })
+  const artwork = await image.boundingBox()
+  await page.clock.runFor(800)
+  await expect(clip).toHaveCount(0)
+
+  // Cross the first game's deadline while another row is highlighted.
+  await page.keyboard.press('End')
+  await expect(title).toHaveText('Zinc Harbor')
+  await page.clock.runFor(400)
+  await expect(clip).toHaveCount(0)
+  await page.keyboard.press('Home')
+  await expect(title).toHaveText('Harbor & Lights')
+  await page.clock.runFor(800)
+  await expect(image).toBeVisible()
+  expect(requests).toEqual([])
+  await page.clock.runFor(400)
+  await playing(clip)
+  await expect(clip).toHaveCSS('opacity', '1')
+  await expect(image).toBeHidden()
+  expect(await clip.evaluate((item: HTMLVideoElement) => ({
+    src: item.currentSrc, muted: item.muted, inline: item.playsInline,
+  }))).toEqual({ src: source, muted: true, inline: true })
+  expect(await clip.boundingBox()).toEqual(artwork)
+  await expect(list.locator('.esde-description')).toHaveText('Listen & play.')
+
+  const previous = await clip.evaluateHandle((item: HTMLVideoElement) => item)
+  await page.keyboard.press('End')
+  await expect(title).toHaveText('Zinc Harbor')
+  await expect(clip).toHaveCount(0)
+  await expect.poll(() => previous.evaluate(item => item.paused)).toBe(true)
+  await expect(image).toBeVisible()
+  await expect(image).not.toHaveJSProperty('currentSrc', still)
+  await page.clock.runFor(1200)
+  await expect(clip).toHaveCount(0)
+
+  await page.route(source, route => route.fulfill({ status: 404 }))
+  const failed = page.waitForResponse(source)
+  await page.keyboard.press('Home')
+  await expect(title).toHaveText('Harbor & Lights')
+  await page.clock.runFor(1200)
+  expect((await failed).status()).toBe(404)
+  await expect(clip).toHaveCount(0)
+  await expect(image).toBeVisible()
+  await expect(image).toHaveJSProperty('currentSrc', still)
 })
 
 test('offline restart retains the overlay and rejects outbound operations @restart', async ({ page }) => {

@@ -6,21 +6,31 @@ import {
   type SetStateAction,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useState,
 } from 'react'
+import { attempt, attemptAsync } from 'es-toolkit'
 import type { CoreName } from '#@/constants/core.ts'
 import type { MountedPlaylistState } from '#@/constants/mounted-library.ts'
+import {
+  useEmulatorLaunched,
+  useIsFullscreen,
+  useIsGameOverlayPendingAtom,
+  useShowGameOverlayContent,
+  useSpatialNavigationPaused,
+} from '#@/pages/library/atoms.ts'
 import { useGamepadMapping, type GamepadMapping } from '#@/pages/library/hooks/use-gamepad-mapping.ts'
 import { useRom } from '#@/pages/library/hooks/use-rom.ts'
 import type { InGameSaveSession } from '#@/pages/library/utils/in-game-save.ts'
 import { createMountedPbpPreparation } from '#@/pages/library/utils/mounted-pbp.ts'
 import type { PlaylistPlayback } from '#@/pages/library/utils/mounted-playlist.ts'
+import { offCancel } from '../../utils/spatial-navigation.ts'
 
 type MountedPbpPreparation = ReturnType<typeof createMountedPbpPreparation>
 
-interface PreparedEmulator {
+export interface PreparedEmulator {
   core: CoreName
   emulator: Nostalgist
   inGameSave?: InGameSaveSession
@@ -31,8 +41,63 @@ interface PreparedEmulator {
   romId: string
 }
 
+type Playback = Pick<PreparedEmulator, 'emulator' | 'playlistPlayback'>
+
+interface DirectSession {
+  controller: AbortController
+  onExit: () => void
+  own: (playback: Playback) => void
+}
+
+function dispose({ emulator, playlistPlayback }: Playback) {
+  playlistPlayback?.close()
+  if (emulator.getStatus() !== 'terminated') {
+    attempt(() => emulator.exit())
+  }
+}
+
+function useDirectSession(onExit?: () => void) {
+  const [session, setSession] = useState<DirectSession>()
+  const [, setLaunched] = useEmulatorLaunched()
+  const [, setFullscreen] = useIsFullscreen()
+  const [, setVisible] = useShowGameOverlayContent()
+  const [, setPending] = useIsGameOverlayPendingAtom()
+  const [, setPaused] = useSpatialNavigationPaused()
+
+  useLayoutEffect(() => {
+    if (!onExit) return
+    const controller = new AbortController()
+    const owned = new Set<Playback>()
+    setSession({
+      controller,
+      onExit,
+      own(playback) {
+        // A core may finish preparing after Back, before SWR even publishes its result.
+        if (controller.signal.aborted) {
+          dispose(playback)
+          controller.signal.throwIfAborted()
+        }
+        owned.add(playback)
+      },
+    })
+    return () => {
+      controller.abort()
+      for (const playback of owned) dispose(playback)
+      if (document.fullscreenElement) void attemptAsync(() => document.exitFullscreen())
+      offCancel()
+      setLaunched(false)
+      setFullscreen(false)
+      setVisible(false)
+      setPending(false)
+      setPaused(false)
+    }
+  }, [onExit, setFullscreen, setLaunched, setPaused, setPending, setVisible])
+  return session
+}
+
 const EmulatorSessionContext = createContext<{
   activeEmulator: PreparedEmulator | null
+  direct?: DirectSession
   emulatorGamepadMapping: GamepadMapping
   mountedPbp?: MountedPbpPreparation
   playlistStartFailed: boolean
@@ -40,7 +105,8 @@ const EmulatorSessionContext = createContext<{
   setPlaylistStartFailed: (failed: boolean) => void
 } | null>(null)
 
-export function EmulatorSessionProvider({ children }: Readonly<{ children: ReactNode }>) {
+export function EmulatorSessionProvider({ children, onExit }: Readonly<{ children: ReactNode; onExit?: () => void }>) {
+  const direct = useDirectSession(onExit)
   const { fileId, mountedSource } = useRom()
   const { end, offset } = mountedSource?.pbpEndPatch ?? {}
   const revision = mountedSource?.revision
@@ -59,15 +125,17 @@ export function EmulatorSessionProvider({ children }: Readonly<{ children: React
   const session = useMemo(
     () => ({
       activeEmulator,
+      direct,
       emulatorGamepadMapping,
       mountedPbp,
       playlistStartFailed,
       setActiveEmulator,
       setPlaylistStartFailed,
     }),
-    [activeEmulator, emulatorGamepadMapping, mountedPbp, playlistStartFailed],
+    [activeEmulator, direct, emulatorGamepadMapping, mountedPbp, playlistStartFailed],
   )
 
+  if (onExit && !direct) return null
   return <EmulatorSessionContext.Provider value={session}>{children}</EmulatorSessionContext.Provider>
 }
 

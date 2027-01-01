@@ -1,6 +1,7 @@
 import { Heart20Filled, Warning20Regular } from '@fluentui/react-icons'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, Navigate, useLoaderData, useLocation } from 'react-router'
+import { Link, Navigate, useLoaderData, useLocation, useNavigate, useNavigation } from 'react-router'
 import { platformMap } from '#@/constants/platform.ts'
 import type { loader } from '#@/pages/routes/library-platform.tsx'
 import { getRomGoodcodes } from '#@/utils/client/library.ts'
@@ -9,16 +10,23 @@ import { getRomUrl } from '../utils/rom.ts'
 import { BrowseArtwork } from './browse-artwork.tsx'
 import { BrowseLayout } from './browse-layout.tsx'
 import { useBrowsePosition } from './browse-position.ts'
-import type { GameView } from './browse-state.ts'
+import { useBrowseKey, type GameView } from './browse-state.ts'
+import { requestGameLaunch, useGameListReturn } from './game-launch.ts'
 import { GamePreview } from './game-preview.tsx'
 
 export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
   const { t } = useTranslation()
   const { favorite, gameFilter, pagination, platform, roms } = useLoaderData<typeof loader>()
   const { position, remember } = useBrowsePosition()
+  const account = useBrowseKey()
+  const restore = useGameListReturn(account, view)
+  const list = useRef<HTMLDivElement>(null)
+  const activating = useRef(false)
+  const navigate = useNavigate()
+  const navigation = useNavigation()
   const { hideEmpty } = useMountedLibrary()
-  const { search, state } = useLocation()
-  const previous = roms.findIndex(({ id }) => id === position.games[platform]?.id)
+  const { key, search, state } = useLocation()
+  const previous = roms.findIndex(({ id }) => id === (restore?.romId ?? position.games[platform]?.id))
   const index = previous >= 0 ? previous : state?.esdeFromEnd ? roms.length - 1 : 0
   const selected = roms[index]
   const offset = (pagination.current - 1) * pagination.size
@@ -33,12 +41,31 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
   }
 
   function select(id: string) {
-    remember(platform, id, favorite || gameFilter ? 1 : pagination.current)
+    if (!activating.current && navigation.state === 'idle') {
+      remember(platform, id, favorite || gameFilter ? 1 : pagination.current)
+    }
+  }
+
+  async function activate(romId: string) {
+    const rom = roms.find(({ id }) => id === romId)
+    if (!rom || !account || !list.current || activating.current || navigation.state !== 'idle') return
+
+    select(romId)
+    activating.current = true
+    const { scrollLeft: left, scrollTop: top } = list.current
+    try {
+      await navigate(getRomUrl(rom), {
+        state: requestGameLaunch({ account, from: key, left, romId, top, view }),
+      })
+    } finally {
+      activating.current = false
+    }
   }
 
   return (
     <BrowseLayout
       current={selected ? offset + index + 1 : 0}
+      game={{ activate, restore: previous >= 0 ? restore : undefined }}
       pagination={pagination}
       platform={platform}
       rom={selected}
@@ -47,7 +74,7 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
       view={view}
     >
       {selected ? (
-        <div className='esde-list'>
+        <div className='esde-list' ref={list}>
           {roms.map((rom, i) => {
             const active = i === index
             const name = rom.gameName || getRomGoodcodes(rom).rom || rom.fileName
@@ -59,10 +86,14 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
                 data-rom-id={rom.id}
                 data-testid='esde-game'
                 key={rom.id}
-                onClick={() => select(rom.id)}
+                onClick={(event) => {
+                  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+                  event.preventDefault()
+                  void activate(rom.id)
+                }}
                 onFocus={() => select(rom.id)}
                 onPointerMove={(event) => {
-                  if (event.pointerType === 'mouse' && !active) {
+                  if (event.pointerType === 'mouse' && !active && navigation.state === 'idle') {
                     event.currentTarget.focus({ preventScroll: true })
                   }
                 }}

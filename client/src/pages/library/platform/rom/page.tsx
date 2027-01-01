@@ -8,6 +8,9 @@ import { GameButtons } from '../../components/game-buttons/game-buttons.tsx'
 import LibraryLayout from '../../components/library-layout/library-layout.tsx'
 import { PageBreadcrumb } from '../../components/page-breadcrumb.tsx'
 import { RomBackground } from '../../components/rom-background.tsx'
+import { useBrowseKey } from '../../esde/browse-state.ts'
+import { DirectPlayer } from '../../esde/direct-player.tsx'
+import { useDirectGameLaunch } from '../../esde/game-launch.ts'
 import { EsdeTools } from '../../esde/tools.tsx'
 import { useIsDemo } from '../../hooks/use-demo.ts'
 import { useViewport } from '../../hooks/use-viewport.ts'
@@ -20,6 +23,12 @@ import { MountedMetadataRepair } from './components/mounted-metadata-repair.tsx'
 import { RomCollectionsDialog } from './components/rom-collections-dialog.tsx'
 
 export default function RomPage() {
+  const { rom } = useLoaderData<typeof loader>()
+  const direct = useDirectGameLaunch(useBrowseKey(), rom.id)
+  return direct ? <DirectPlayer /> : <ClassicRomPage />
+}
+
+function ClassicRomPage() {
   const { t } = useTranslation()
   const isDemo = useIsDemo()
   const { isLargeScreen } = useViewport()

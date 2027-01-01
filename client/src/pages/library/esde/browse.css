@@ -253,14 +253,14 @@
 }
 
 .esde-stage[data-view='detailed'] {
-  grid-template-columns: minmax(0, 40fr) minmax(0, 60fr);
+  grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
 }
 
 .esde-stage[data-view='video'] {
   grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
 }
 
-.esde-list, .esde-details {
+.esde-list, .esde-details, .esde-facts {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -319,18 +319,34 @@
 
 .esde-preview {
   display: grid;
-  grid-template-rows: minmax(0, 54fr) minmax(0, 46fr);
+  grid-template: minmax(0, 63fr) minmax(0, 37fr) / minmax(0, 1fr);
   gap: var(--gutter);
+  min-width: 0;
+  min-height: 0;
   border-radius: 1em;
   border: 1px solid var(--hairline);
   padding: var(--gutter);
   background: var(--esde-panel);
 }
 
+.esde-preview:has(.esde-facts) {
+  grid-template-columns: minmax(0, 69fr) minmax(0, 31fr);
+}
+
 .esde-artwork {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
+  overflow: hidden;
+}
+
+.esde-preview .esde-artwork {
+  grid-area: 1 / 1 / 2 / -1;
+  border-radius: 0.6em;
+}
+
+.esde-artwork > * {
+  grid-area: 1 / 1;
 }
 
 .esde-artwork, .esde-image, .esde-video, .esde-cover {
@@ -344,29 +360,61 @@
   object-fit: contain;
 }
 
-.esde-details {
+.esde-details, .esde-facts {
   overflow-wrap: anywhere;
-  padding-inline: 0.5em;
+  padding-inline: 0.35em;
+}
+
+.esde-details {
+  grid-area: 2 / 1;
 }
 
 .esde-title {
-  font-size: 1.7em;
+  font-size: 1.45em;
   line-height: 1.15;
   font-weight: 700;
   letter-spacing: -0.025em;
 }
 
 .esde-facts {
-  margin-top: 0.5em;
-  font-weight: 550;
+  grid-area: 2 / 2;
+  text-align: center;
+}
+
+.esde-facts > div {
+  padding: 0.62em 0.25em;
+}
+
+.esde-facts > div + div {
+  border-top: 1px solid var(--hairline);
+}
+
+.esde-facts dt {
+  color: var(--esde-muted);
+  font-size: 0.9em;
+}
+
+.esde-facts dd {
+  margin-top: 0.15em;
   color: var(--esde-accent);
+  font-weight: 600;
 }
 
 .esde-description {
-  margin-top: 0.8em;
-  color: var(--esde-muted);
-  line-height: 1.55;
+  margin-top: 0.45em;
+  line-height: 1.5;
   white-space: pre-line;
+}
+
+@media (min-width: 960px) and (min-height: 501px) {
+  .esde-stage[data-view='detailed'] .esde-preview .esde-artwork {
+    grid-column: 1;
+  }
+
+  .esde-stage[data-view='detailed'] .esde-facts {
+    grid-row: 1 / -1;
+    font-size: 1.1em;
+  }
 }
 
 .esde-stage[data-view='video'] .esde-preview {
@@ -375,18 +423,27 @@
 }
 
 .esde-video {
-  grid-area: 1 / 1;
-  background: #020511;
-  border-radius: 0.6em;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.esde-video[data-playing] {
+  opacity: 1;
+}
+
+.esde-artwork:has(> .esde-video[data-playing]) > :is(.esde-image, .esde-platform-code) {
+  visibility: hidden;
 }
 
 .esde-no-video {
-  margin-top: 0.4em;
+  align-self: end;
+  padding: 0.25em 0.55em;
+  border-radius: 0.4em;
+  background: var(--esde-panel);
   color: var(--esde-muted);
 }
 
 .esde-marquee {
-  grid-area: 1 / 1;
   place-self: end center;
   max-width: 35%;
   height: clamp(1.5rem, 21%, 6rem);
@@ -470,12 +527,16 @@
     display: none;
   }
 
-  .esde-stage[data-view='detailed'] .esde-preview {
-    grid-template: minmax(0, 1fr) / minmax(0, 38fr) minmax(0, 62fr);
-  }
-
   .esde-title {
     font-size: 1.2em;
+  }
+
+  .esde-details, .esde-facts {
+    padding-inline: 0;
+  }
+
+  .esde-facts > div {
+    padding: 0.25em 0;
   }
 
   .esde-caption {
@@ -488,9 +549,27 @@
   }
 }
 
+@media (max-height: 500px) and (orientation: landscape) {
+  .esde-stage[data-view='detailed'] .esde-preview {
+    grid-template: minmax(0, 1fr) / minmax(0, 43fr) minmax(0, 57fr);
+  }
+
+  .esde-stage[data-view='detailed'] .esde-preview:has(.esde-facts) {
+    grid-template-rows: minmax(0, 60fr) minmax(0, 40fr);
+  }
+
+  .esde-stage[data-view='detailed'] .esde-preview .esde-artwork {
+    grid-area: 1 / 1 / -1 / 2;
+  }
+
+  .esde-stage[data-view='detailed'] .esde-details {
+    grid-area: 1 / 2;
+  }
+}
+
 @media (max-width: 720px) and (orientation: portrait) {
   .esde-stage:is([data-view='detailed'], [data-view='video']) {
-    grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr);
+    grid-template: minmax(0, 56fr) minmax(0, 44fr) / minmax(0, 1fr);
   }
 
   .esde-preview {
