@@ -64,8 +64,9 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
             map[key] = null;
     }
 
-    internal void Scan(IEnumerable<(string FileId, string Platform, JsonObject Source)> discovered)
+    internal void Scan(IEnumerable<(string FileId, string Platform, JsonObject Source)> discovered, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var lists = Available(roots.Gamelists, "gamelists");
         var media = Available(roots.Media, "media");
         var overlayLists = OverlayRoot(EsdeOverlayStore.Lists);
@@ -74,6 +75,7 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
         var systems = new Dictionary<string, SystemGames>(StringComparer.Ordinal);
         foreach (var (fileId, platform, source) in discovered)
         {
+            ct.ThrowIfCancellationRequested();
             var path = source["path"]!.GetValue<string>();
             var separator = path.IndexOf('/');
             var name = path[..separator];
@@ -89,10 +91,11 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
 
         foreach (var system in systems.Values)
         {
-            var source = lists == null ? null : MatchMetadata(lists, system);
-            var overlay = overlayLists == null ? null : MatchMetadata(overlayLists, system);
+            ct.ThrowIfCancellationRequested();
+            var source = lists == null ? null : MatchMetadata(lists, system, ct);
+            var overlay = overlayLists == null ? null : MatchMetadata(overlayLists, system, ct);
             if (source != null || overlay != null)
-                MergeMetadata(system.Name, source, overlay);
+                MergeMetadata(system.Name, source, overlay, ct);
 
             // ES-DE also accepts the complete playlist filename as a media stem.
             foreach (var (relative, game) in system.Paths)
@@ -100,11 +103,11 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
             foreach (var (stem, game) in system.Stems)
                 if (game == null) ambiguousStems.Add($"{system.Name}/{stem}");
             if (media != null || overlayMedia != null)
-                MatchMedia(media, overlayMedia, system);
+                MatchMedia(media, overlayMedia, system, ct);
         }
     }
 
-    private Layer? MatchMetadata(MountedRoot root, SystemGames system)
+    private Layer? MatchMetadata(MountedRoot root, SystemGames system, CancellationToken ct)
     {
         var exact = new Dictionary<Game, MetadataMatch?>();
         var converted = new Dictionary<Game, MetadataMatch?>();
@@ -128,7 +131,7 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
             if (stat.Links != 1)
                 throw new InvalidDataException("Linked ES-DE gamelist");
             revision = stat.Revision;
-            EsdeGamelist.Read(stream, Match);
+            EsdeGamelist.Read(stream, Match, ct);
             if (MountedFs.Stat(stream).Revision != revision)
                 throw new InvalidDataException("ES-DE gamelist changed during scan");
         }
@@ -145,7 +148,7 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
         return new Layer(root, revision, converted);
     }
 
-    private void MergeMetadata(string system, Layer? source, Layer? overlay)
+    private void MergeMetadata(string system, Layer? source, Layer? overlay, CancellationToken ct)
     {
         var games = new HashSet<Game>();
         foreach (var layer in new[] { source, overlay })
@@ -153,6 +156,7 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
             if (layer == null) continue;
             foreach (var (game, match) in layer.Matches)
             {
+                ct.ThrowIfCancellationRequested();
                 if (match is not { Fields.Count: > 0 }) continue;
                 var entry = Entry(game);
                 if (entry["metadata"] is JsonObject fallback)

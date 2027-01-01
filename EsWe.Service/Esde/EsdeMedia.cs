@@ -111,12 +111,13 @@ internal sealed partial class EsdeIndex
         return path + asset.Extension;
     }
 
-    private void MatchMedia(MountedRoot? source, MountedRoot? overlay, SystemGames system)
+    private void MatchMedia(MountedRoot? source, MountedRoot? overlay, SystemGames system, CancellationToken ct)
     {
         // Only descend into folders that can lead to a unique title.
         var directories = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (relative, game) in system.Stems)
         {
+            ct.ThrowIfCancellationRequested();
             if (game == null)
                 continue;
             var folder = Path.GetDirectoryName(relative);
@@ -132,6 +133,7 @@ internal sealed partial class EsdeIndex
             if (overlay != null) Collect(overlay, kind, true, selected);
             foreach (var (game, file) in selected)
             {
+                ct.ThrowIfCancellationRequested();
                 var id = MediaId(file.Root, game, file.Relative, file.Revision);
                 mediaFiles[id] = file;
                 var media = Entry(game)["media"] ??= new JsonArray();
@@ -148,6 +150,7 @@ internal sealed partial class EsdeIndex
             pending.Push("");
             while (pending.TryPop(out var directory))
             {
+                ct.ThrowIfCancellationRequested();
                 var prefix = directory == "" ? "" : directory + "/";
                 var folder = $"{system.Name}/{kind}" + (directory == "" ? "" : "/" + directory);
                 try
@@ -155,8 +158,9 @@ internal sealed partial class EsdeIndex
                     root.AssertAvailable();
                     var path = root.PathFor(folder);
                     if (isOverlay) root.CheckMount(MountedFs.Stat(path));
-                    foreach (var (name, stat) in MountedFs.ListDirectory(path))
+                    foreach (var (name, stat) in MountedFs.ListDirectory(path, ct))
                     {
+                        ct.ThrowIfCancellationRequested();
                         if (stat.IsDirectory && directories.Contains(prefix + name))
                             pending.Push(prefix + name);
                         else if (stat.IsRegular &&
@@ -174,6 +178,7 @@ internal sealed partial class EsdeIndex
 
             foreach (var (game, relative) in matches)
             {
+                ct.ThrowIfCancellationRequested();
                 if (isOverlay) overlayTargets[(game.FileId, kind)] = relative == null ? null : Stem(relative);
                 if (relative == null)
                     continue;

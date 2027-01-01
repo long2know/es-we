@@ -1,8 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import { DateTime } from 'luxon'
 import type { ScraperMatches, ScraperProvider } from '../src/api/esde.ts'
-import type { Rom } from '../src/api/models.ts'
+import type { MountedLibrarySettings, Rom } from '../src/api/models.ts'
 import { checkExport, checkMounted, file, getGame, json, mediaFile, mounted, publicContent, scraper } from './esde/artifacts.ts'
 import { credentials, selectedCover, sourceCover, video } from './esde/fixture.ts'
 import { installPad, pressPad } from './esde/gamepad.ts'
@@ -13,6 +14,8 @@ test.skip(!fixture, 'Requires the disposable mounts and private HTTPS providers 
 const localEnv = process.env.ESWE_ESDE_LOCAL_ENV === '1'
 const configured = { screenscraper: true, thegamesdb: true }
 const batch = { provider: 'thegamesdb', system: 'Famicom', missingOnly: true, assets: ['metadata', 'covers'], overwrite: [] }
+const manualOnly = { scanIntervalSeconds: 0, automaticMetadata: false }
+const recurring = { scanIntervalSeconds: 300, automaticMetadata: false }
 
 test.beforeEach(async ({ page }) => {
   // Keep the private provider run offline. The blocked core exercises launch
@@ -26,15 +29,108 @@ async function account(api: APIRequestContext, action: 'register' | 'login', use
   expect((await response.json()).user.username).toBe(username)
 }
 
-async function indexed(api: APIRequestContext, networkAllowed: boolean) {
+async function indexed(api: APIRequestContext, networkAllowed: boolean, settings?: MountedLibrarySettings) {
   await expect.poll(async () => json(await api.get(mounted))).toMatchObject({
     indexed: 3, running: false, networkAllowed, automaticMetadataEnabled: false, lastSuccessfulScanAt: expect.any(String),
+    ...(settings && { settings }),
   })
 }
 
-test('offline setup, write-only credentials and admin guards @provision', async ({ page, request }) => {
+async function scanSettings(page: Page, activity?: 'scan' | 'restore') {
+  if (activity) await showRunningScan(page, activity === 'restore')
+  const progress = activity === 'restore' ? 'Loading local media and BIOS…' : 'Scanning ROM folders…'
+  await page.goto('library')
+  await page.getByTestId('esde-toggle').click()
+  await expect(page.getByTestId('esde-carousel')).toBeVisible()
+  if (activity) await expect(page.getByTestId('mounted-scan-status')).toContainText(progress)
+  await page.getByTestId('esde-settings').click()
+  const dialog = page.getByRole('dialog')
+  if (activity) await expect(dialog.getByText(progress)).toBeVisible()
+  await dialog.getByRole('tab', { name: 'ROM / Metadata' }).click()
+  const status = dialog.getByTestId('mounted-library-status')
+  await expect(status).toContainText('Indexed: 3')
+  if (activity) await expect(status).toContainText(progress)
+  return {
+    status,
+    scan: dialog.getByRole('button', { name: 'Scan ROM folders' }),
+    cancel: dialog.getByRole('button', { name: 'Cancel scan' }),
+    interval: dialog.getByRole('spinbutton', { name: 'Scan interval (seconds)' }),
+    save: dialog.getByRole('button', { name: 'Save scan interval' }),
+    stop: dialog.getByRole('button', { name: 'Turn off recurring scans' }),
+  }
+}
+
+async function mountedAction(button: Locator, method: 'POST' | 'PATCH', path = mounted) {
+  const [response] = await Promise.all([
+    button.page().waitForResponse(item => item.url().endsWith(`/${path}`) && item.request().method() === method),
+    button.click(),
+  ])
+  return response
+}
+
+async function scheduleScans(page: Page) {
+  const { status, scan, cancel, interval, save } = await scanSettings(page)
+  await expect(interval).toHaveValue('0')
+  await expect(status).toContainText('Recurring scans: off')
+  const last = status.locator('time')
+  const startup = DateTime.fromISO((await last.getAttribute('datetime'))!)
+  const banner = page.getByTestId('mounted-scan-status')
+  const release = Promise.withResolvers<void>()
+  // Delay dispatch so a concurrent status GET cannot already see the finished scan.
+  await page.route(`**/${mounted}`, async route => {
+    if (route.request().method() === 'POST') await release.promise
+    await route.continue()
+  })
+  async function reopenDuringScan() {
+    try {
+      await expect(cancel).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await expect(banner).toBeVisible()
+      await expect(banner).toContainText('Scanning ROM folders…')
+      await page.getByTestId('esde-settings').click()
+      await page.getByRole('dialog').getByRole('tab', { name: 'ROM / Metadata' }).click()
+      await expect(cancel).toBeEnabled()
+    } finally {
+      release.resolve()
+    }
+  }
+  const [response] = await Promise.all([mountedAction(scan, 'POST'), reopenDuringScan()])
+  const result = await json(response)
+  expect(result).toMatchObject({ indexed: 3, running: false, settings: manualOnly })
+  expect(DateTime.fromISO(result.lastSuccessfulScanAt).toMillis()).toBeGreaterThan(startup.toMillis())
+  await expect(last).toHaveAttribute('datetime', result.lastSuccessfulScanAt)
+  await expect(banner).toHaveCount(0)
+  await expect(scan).toBeEnabled()
+  await interval.fill('300')
+  const saved = await mountedAction(save, 'PATCH')
+  expect(saved.request().postDataJSON()).toEqual({ scanIntervalSeconds: 300 })
+  expect(await json(saved)).toMatchObject({ settings: recurring })
+  await expect(status).toContainText('Recurring scans: every 300 s')
+}
+
+// Hold the busy state at the UI boundary: the three-file scan normally finishes before a click.
+async function showRunningScan(page: Page, restoring: boolean) {
+  let running = true
+  await page.route(`**/${mounted}`, async route => {
+    const response = await route.fetch()
+    const status = await json(response)
+    if (running) {
+      status.running = true
+      status.restoring = restoring
+      status.lastScanStartedAt = status.lastScanFinishedAt
+    }
+    await route.fulfill({ response, json: status })
+  })
+  await page.route(`**/${mounted}/cancel`, async route => {
+    running = false
+    await route.continue()
+  })
+}
+
+test('offline setup, write-only credentials and admin guards @provision', async ({ baseURL, browser, page, request }) => {
   await account(request, 'register')
-  await indexed(request, false)
+  await indexed(request, false, manualOnly)
   await json(await request.post('api/v1/preference', { data: { ui: { platforms: ['nes', 'gb'] } } }))
   const settings = await json(await request.get(`${scraper}/settings`))
   expect(settings.configured).toEqual({ screenscraper: false, thegamesdb: false })
@@ -45,6 +141,14 @@ test('offline setup, write-only credentials and admin guards @provision', async 
   if (localEnv) expect(await json(response, 503)).toMatchObject({ code: 'scraper-permissions' })
   else expect(await json(response)).toMatchObject({ configured, networkAllowed: false })
 
+  const admin = await browser.newPage({ baseURL, storageState: await request.storageState() })
+  try {
+    await admin.route(/^https:\/\//u, route => route.abort())
+    await test.step('Rescan manually, then explicitly enable recurring scans', () => scheduleScans(admin))
+  } finally {
+    await admin.close()
+  }
+
   await account(page.request, 'register', 'Reader')
   for (const [method, route] of [
     ['GET', 'scraper/settings'], ['PATCH', 'scraper/settings'], ['POST', 'scraper/search'],
@@ -54,11 +158,77 @@ test('offline setup, write-only credentials and admin guards @provision', async 
     const response = await page.request.fetch(`${mounted}/${route}`, { method })
     expect(await json(response, 403)).toMatchObject({ message: 'Forbidden' })
   }
-  await page.goto('library')
-  await page.getByTestId('esde-toggle').click()
-  await expect(page.getByTestId('esde-carousel')).toBeVisible()
+  const { status, scan, cancel, interval, save, stop } = await scanSettings(page, 'scan')
   await expect(page.getByTestId('esde-tools')).toHaveCount(0)
+  await expect(status).toBeVisible()
+  await expect(status).toHaveAttribute('aria-busy', 'true')
+  await expect(status).toContainText('Recurring scans: every 300 s')
+  for (const control of [scan, cancel, interval, save, stop]) await expect(control).toHaveCount(0)
 })
+
+test('an admin can turn off a persisted schedule and cancel a running scan after restart @scrape', async ({ page }) => {
+  await account(page.request, 'login')
+  await indexed(page.request, true, recurring)
+  const { status, scan, interval, cancel, stop } = await scanSettings(page, 'scan')
+  const automatic = page.getByRole('switch', { name: 'Automatic metadata and cover downloads' })
+  await expect(status).toHaveAttribute('aria-busy', 'true')
+  await expect(scan).toBeDisabled()
+  await expect(interval).toHaveValue('300')
+  await expect(interval).toBeEnabled()
+  await expect(automatic).toBeEnabled()
+  const saved = await mountedAction(stop, 'PATCH')
+  expect(saved.request().postDataJSON()).toEqual(manualOnly)
+  expect(await json(saved)).toMatchObject({ settings: manualOnly })
+  await expect(interval).toHaveValue('0')
+  await expect(automatic).not.toBeChecked()
+  await expect(status).toContainText('Recurring scans: off')
+  await expect(stop).toHaveCount(0)
+  await expect(status).toHaveAttribute('aria-busy', 'true')
+  const cancelled = await mountedAction(cancel, 'POST', `${mounted}/cancel`)
+  expect(await json(cancelled)).toMatchObject({ running: false, settings: manualOnly })
+  await expect(status).toHaveAttribute('aria-busy', 'false')
+  await expect(cancel).toHaveCount(0)
+  await expect(scan).toBeEnabled()
+})
+
+test('unconfigured scrapers explain provider requirements in Match and Settings @scrape', async ({ page }) => {
+  await account(page.request, 'login')
+  await indexed(page.request, true)
+  await page.route(`**/${scraper}/settings`, async route => {
+    const response = await route.fetch()
+    const settings = await json(response)
+    settings.configured[settings.provider] = false
+    await route.fulfill({ response, json: settings })
+  })
+  await page.goto('library/platform/nes')
+  await page.getByTestId('esde-toggle').click()
+  await page.getByTestId('esde-tools').click()
+  const requirements = 'ScreenScraper requires an app developer ID and password. A personal account is optional; ' +
+    'provider limits apply. TheGamesDB requires an API key. Existing local media and metadata need no setup.'
+  await expect(page.getByTestId('scraper-search')).toBeDisabled()
+  await expect(page.getByText(`Configure this provider in Settings before scraping. ${requirements}`)).toBeVisible()
+  await page.getByTestId('esde-tab-settings').click()
+  await expect(page.getByText(requirements, { exact: true })).toBeVisible()
+})
+
+async function checkGamelistLayout(page: Page) {
+  const stage = page.getByTestId('esde-gamelist')
+  for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, page.viewportSize()!]) {
+    await page.setViewportSize(size)
+    const [list, preview] = await Promise.all([
+      stage.locator('.esde-list').boundingBox(), stage.locator('.esde-preview').boundingBox(),
+    ])
+    if (!list || !preview) throw new Error('Missing ES-DE game list or preview')
+    if (size.width > size.height) {
+      expect(list.x + list.width).toBeLessThanOrEqual(preview.x)
+      expect(preview.width).toBeGreaterThan(list.width)
+    } else {
+      expect(preview.y + preview.height).toBeLessThanOrEqual(list.y)
+      expect(preview.x).toBeCloseTo(list.x)
+      expect(preview.width).toBeCloseTo(list.width)
+    }
+  }
+}
 
 async function browse(page: Page, game: Rom) {
   await page.addInitScript(installPad)
@@ -97,7 +267,9 @@ async function browse(page: Page, game: Rom) {
     else await page.keyboard.press('v')
     await expect(page.getByTestId('esde-gamelist')).toHaveAttribute('data-view', mode)
     await expect(page.getByTestId('esde-theme')).toHaveAttribute('data-view', mode)
+    if (mode === 'video' || mode === 'detailed') await checkGamelistLayout(page)
     await expect(current).toHaveAttribute('data-rom-id', game.id)
+    await expect(current).toBeFocused()
     if (mode === 'video') {
       await expect(page.getByTestId('esde-gamelist').locator('.esde-video')).toHaveCount(0)
       await expect(page.getByTestId('esde-gamelist').locator('img.esde-image').first()).toBeVisible()
@@ -349,7 +521,7 @@ test('controller browsing, interactive match and recovery from an unavailable co
 
 test('fill gaps across the system and download the desktop changes @batch', async ({ page }) => {
   await account(page.request, 'login')
-  await indexed(page.request, true)
+  await indexed(page.request, true, manualOnly)
   await page.goto('library/platform/nes')
   await page.getByTestId('esde-toggle').click()
   await page.getByTestId('esde-tools').click()
@@ -374,7 +546,7 @@ test('Detailed shows art immediately, delays live video per selection and falls 
   page,
 }) => {
   await account(page.request, 'login')
-  await indexed(page.request, false)
+  await indexed(page.request, false, manualOnly)
   const rom = await getGame(page.request)
   const still = new URL(mediaFile(rom, 'screenshots'), baseURL).href
   const source = new URL(mediaFile(rom, 'videos'), baseURL).href
@@ -450,7 +622,7 @@ test('Detailed shows art immediately, delays live video per selection and falls 
 test('offline restart retains the overlay and rejects outbound operations @restart', async ({ page }) => {
   const api = page.request
   await account(api, 'login')
-  await indexed(api, false)
+  await indexed(api, false, manualOnly)
   expect(await json(await api.get(`${scraper}/settings`))).toMatchObject({
     configured, provider: 'thegamesdb', networkAllowed: false,
   })
@@ -468,4 +640,8 @@ test('offline restart retains the overlay and rejects outbound operations @resta
   const zip = await api.get(`${mounted}/esde/export.zip`)
   expect(zip.headers()['content-type']).toContain('application/zip')
   await checkExport(page, await zip.body())
+  const { status, interval } = await scanSettings(page, 'restore')
+  await expect(status).toContainText('Recurring scans: off')
+  await expect(interval).toHaveValue('0')
+  await expect(interval).toHaveAccessibleDescription(/Restarts reload local media and BIOS but keep the saved index until a manual scan/u)
 })

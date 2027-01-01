@@ -19,7 +19,7 @@ internal static class EsdeGamelist
         ["publisher"] = "gamePublisher"
     };
 
-    internal static void Read(Stream stream, Action<string, JsonObject> accept)
+    internal static void Read(Stream stream, Action<string, JsonObject> accept, CancellationToken ct = default)
     {
         if (stream.Length > MaxBytes)
             throw new InvalidDataException("Oversized ES-DE gamelist");
@@ -43,6 +43,7 @@ internal static class EsdeGamelist
 
         while (reader.Read())
         {
+            ct.ThrowIfCancellationRequested();
             switch (reader.NodeType)
             {
                 case XmlNodeType.Element:

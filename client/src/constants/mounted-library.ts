@@ -7,7 +7,7 @@ export interface MountedLibrarySettings {
 }
 
 export interface MountedIdentification {
-  version: 1
+  version: 1 | 2
   revision: string
   mode: 'file' | 'zip-entry' | 'arcade-set' | 'name-only' | 'ambiguous'
   name: string
@@ -37,6 +37,7 @@ export interface MountedLibraryStatus {
   lastScanFinishedAt?: string
   lastScanStartedAt?: string
   lastSuccessfulScanAt?: string
+  restoring?: boolean
   running: boolean
   unavailable: number
   unsupported: number

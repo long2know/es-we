@@ -1,12 +1,15 @@
 import { Button, Callout, Card, Switch, TextField } from '#@/ui/index.ts'
+import { useAtom } from 'jotai'
 import { DateTime } from 'luxon'
 import { useState, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useRevalidator } from 'react-router'
+import { useLoaderData, useRevalidator } from 'react-router'
 import useSWRMutation from 'swr/mutation'
 import { client, type InferRequestType, parseResponse } from '#@/api/client.ts'
+import { manualScanAtom } from '#@/pages/library/atoms.ts'
 import { EsdeTools } from '#@/pages/library/esde/tools.tsx'
 import { useMountedLibrary } from '#@/pages/library/hooks/use-mounted-library.ts'
+import type { LibraryLoaderData } from '#@/utils/client/loader-data.ts'
 import { SettingsTitle } from './settings-title.tsx'
 
 type MountedAction = 'scan' | 'metadata' | 'artwork'
@@ -14,11 +17,13 @@ type MountedSettingsUpdate = InferRequestType<(typeof client)['mounted-library']
 
 export function RomMetadataSettings() {
   const { t, i18n } = useTranslation()
+  const { canRestoreMountedGames, currentUser } = useLoaderData<LibraryLoaderData>()
   const { revalidate } = useRevalidator()
-  const { data, error, isLoading, isValidating, mutate } = useMountedLibrary({ poll: 'metadata' })
+  const { data, enabled, error, isLoading, isValidating, mutate } = useMountedLibrary({ poll: 'metadata' })
   const [requestError, setRequestError] = useState<string>()
   const [settingsSaved, setSettingsSaved] = useState(false)
   const [activeAction, setActiveAction] = useState<MountedAction>()
+  const [manualScan, setManualScan] = useAtom(manualScanAtom)
 
   const { isMutating: isUpdating, trigger: updateSettings } = useSWRMutation(
     { endpoint: 'mounted-library', method: 'patch' },
@@ -26,7 +31,7 @@ export function RomMetadataSettings() {
       await parseResponse(client['mounted-library'].$patch({ json: arg })),
   )
 
-  const { isMutating, trigger: triggerAction } = useSWRMutation(
+  const { isMutating, reset: resetAction, trigger: triggerAction } = useSWRMutation(
     { endpoint: 'mounted-library', method: 'post' },
     async (_key, { arg }: { arg: MountedAction }) => {
       if (arg === 'scan') {
@@ -37,6 +42,11 @@ export function RomMetadataSettings() {
       }
       return await parseResponse(client['mounted-library'].metadata.$post({ json: {} }))
     },
+  )
+
+  const { isMutating: isCancelling, trigger: cancelScan } = useSWRMutation(
+    { endpoint: 'mounted-library/cancel', method: 'post' },
+    async () => await parseResponse(client['mounted-library'].cancel.$post()),
   )
 
   function formatTime(value?: string) {
@@ -73,6 +83,10 @@ export function RomMetadataSettings() {
     await saveSettings({ automaticMetadata: checked })
   }
 
+  async function disableRecurringScans() {
+    await saveSettings({ scanIntervalSeconds: 0, automaticMetadata: false })
+  }
+
   async function handleIntervalSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     const seconds = Number(new FormData(event.currentTarget).get('scanIntervalSeconds'))
@@ -80,25 +94,59 @@ export function RomMetadataSettings() {
       setRequestError(t('mountedLibrary.invalidInterval'))
       return
     }
-    await saveSettings({ scanIntervalSeconds: seconds })
+    if (seconds === 0) {
+      await disableRecurringScans()
+    } else {
+      await saveSettings({ scanIntervalSeconds: seconds })
+    }
   }
 
   async function runAction(action: MountedAction) {
     setRequestError(undefined)
     setSettingsSaved(false)
     setActiveAction(action)
-    try {
-      const status = await triggerAction(action)
-      await mutate(status, { revalidate: false })
-    } catch {
-      setRequestError(t('mountedLibrary.requestFailed'))
-    } finally {
-      setActiveAction(undefined)
-    }
+    await triggerAction(action, {
+      throwOnError: false,
+      onSuccess(status) {
+        setActiveAction(undefined)
+        void mutate(status, { revalidate: false })
+      },
+      onError() {
+        setActiveAction(undefined)
+        setRequestError(t('mountedLibrary.requestFailed'))
+        if (action === 'scan') {
+          void mutate()
+        }
+      },
+    })
   }
 
   async function handleScan() {
-    await runAction('scan')
+    const request = { reset: resetAction }
+    setManualScan(request)
+    try {
+      await runAction('scan')
+    } finally {
+      setManualScan((current) => (current === request ? undefined : current))
+    }
+  }
+
+  async function handleCancelScan() {
+    setRequestError(undefined)
+    try {
+      const status = await cancelScan()
+      if (manualScan) {
+        // Reset the initiating mutation even when the dialog has since reopened.
+        manualScan.reset()
+        setManualScan((current) => (current === manualScan ? undefined : current))
+        setActiveAction(undefined)
+        setRequestError(undefined)
+      }
+      await mutate(status, { revalidate: false })
+    } catch {
+      setRequestError(t('mountedLibrary.requestFailed'))
+      await mutate()
+    }
   }
 
   async function handleMetadata() {
@@ -122,9 +170,12 @@ export function RomMetadataSettings() {
     )
   }
 
-  const scanning = data.running || activeAction === 'scan'
+  const canManageScans = enabled && canRestoreMountedGames && Boolean(currentUser)
+  const interval = data.settings.scanIntervalSeconds
+  const scanning = data.running
   const refreshing = data.metadata.running || activeAction === 'metadata' || activeAction === 'artwork'
-  const busy = isLoading || Boolean(error) || isUpdating || isMutating || data.running || data.metadata.running
+  const settingsDisabled = Boolean(error) || isUpdating
+  const busy = isLoading || settingsDisabled || isMutating || isCancelling || scanning || refreshing
 
   return (
     <div className='flex flex-col gap-6'>
@@ -158,9 +209,16 @@ export function RomMetadataSettings() {
               {t('mountedLibrary.lastScan')}:{' '}
               <time dateTime={data.lastSuccessfulScanAt}>{formatTime(data.lastSuccessfulScanAt)}</time>
             </p>
+            <output className='text-sm font-medium'>
+              {interval === 0
+                ? t('mountedLibrary.recurringScansOff')
+                : t('mountedLibrary.recurringScans', { seconds: interval })}
+            </output>
             <p className='text-sm opacity-70'>{t('mountedLibrary.scanDescription')}</p>
-            {scanning ? <output>{t('mountedLibrary.scanning')}</output> : null}
-            {data.error ? (
+            {scanning ? (
+              <output>{t(data.restoring ? 'mountedLibrary.restoring' : 'mountedLibrary.scanning')}</output>
+            ) : null}
+            {data.error && !scanning ? (
               <p className='text-sm text-(--red-11)' role='alert'>
                 {t('mountedLibrary.scan')}: {t('common.failed')}
               </p>
@@ -177,56 +235,68 @@ export function RomMetadataSettings() {
                 </ul>
               </details>
             ) : null}
-            <div>
-              <Button
-                disabled={busy}
-                loading={isMutating && activeAction === 'scan'}
-                onClick={handleScan}
-                type='button'
-                variant='soft'
-              >
-                <span aria-hidden className='icon-[mdi--folder-search]' />
-                {t('mountedLibrary.scan')}
-              </Button>
-            </div>
+            {canManageScans ? (
+              <div className='flex flex-wrap gap-3'>
+                <Button
+                  disabled={busy}
+                  loading={Boolean(manualScan)}
+                  onClick={handleScan}
+                  type='button'
+                  variant='soft'
+                >
+                  <span aria-hidden className='icon-[mdi--folder-search]' />
+                  {t('mountedLibrary.scan')}
+                </Button>
+                {scanning ? (
+                  <Button
+                    autoFocus={activeAction === 'scan'}
+                    loading={isCancelling}
+                    onClick={handleCancelScan}
+                    type='button'
+                    variant='outline'
+                  >
+                    {t('mountedLibrary.cancelScan')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
-          <form
-            className='mt-5 flex flex-col gap-2 border-t border-(--gray-5) pt-4'
-            key={data.settings.scanIntervalSeconds}
-            onSubmit={handleIntervalSubmit}
-          >
-            <label className='text-sm font-medium' htmlFor='mounted-library-scan-interval'>
-              {t('mountedLibrary.scanInterval')}
-            </label>
-            <div className='flex flex-wrap items-center gap-3'>
-              <TextField.Root
-                aria-describedby='mounted-library-interval-description'
-                className='w-36'
-                defaultValue={data.settings.scanIntervalSeconds}
-                disabled={isLoading || Boolean(error) || isUpdating || isMutating || data.running}
-                id='mounted-library-scan-interval'
-                inputMode='numeric'
-                max={86_400}
-                min={0}
-                name='scanIntervalSeconds'
-                required
-                step={1}
-                type='number'
-              />
-              <Button
-                disabled={isLoading || Boolean(error) || isUpdating || isMutating || data.running}
-                loading={isUpdating}
-                type='submit'
-                variant='soft'
-              >
-                {t('mountedLibrary.saveInterval')}
-              </Button>
-            </div>
-            <p className='text-xs opacity-70' id='mounted-library-interval-description'>
-              {t('mountedLibrary.intervalDescription')}
-            </p>
-          </form>
+          {canManageScans ? (
+            <form className='mt-5 flex flex-col gap-2 border-t border-(--gray-5) pt-4' onSubmit={handleIntervalSubmit}>
+              <label className='text-sm font-medium' htmlFor='mounted-library-scan-interval'>
+                {t('mountedLibrary.scanInterval')}
+              </label>
+              <div className='flex flex-wrap items-center gap-3'>
+                <TextField.Root
+                  aria-describedby='mounted-library-interval-description'
+                  className='w-36'
+                  defaultValue={interval}
+                  disabled={settingsDisabled}
+                  id='mounted-library-scan-interval'
+                  inputMode='numeric'
+                  key={interval}
+                  max={86_400}
+                  min={0}
+                  name='scanIntervalSeconds'
+                  required
+                  step={1}
+                  type='number'
+                />
+                <Button disabled={settingsDisabled} loading={isUpdating} type='submit' variant='soft'>
+                  {t('mountedLibrary.saveInterval')}
+                </Button>
+                {interval > 0 ? (
+                  <Button disabled={settingsDisabled} onClick={disableRecurringScans} type='button' variant='outline'>
+                    {t('mountedLibrary.disableRecurringScans')}
+                  </Button>
+                ) : null}
+              </div>
+              <p className='text-sm opacity-70' id='mounted-library-interval-description'>
+                {t('mountedLibrary.intervalDescription')}
+              </p>
+            </form>
+          ) : null}
         </Card>
       </section>
 
@@ -244,7 +314,7 @@ export function RomMetadataSettings() {
                   aria-describedby='mounted-library-automatic-description'
                   aria-label={t('mountedLibrary.automaticMetadata')}
                   checked={data.automaticMetadataEnabled}
-                  disabled={isLoading || Boolean(error) || isUpdating || isMutating || !data.networkAllowed}
+                  disabled={settingsDisabled || !data.networkAllowed}
                   onCheckedChange={handleAutomaticMetadata}
                 />
               </label>

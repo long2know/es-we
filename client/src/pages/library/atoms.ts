@@ -41,6 +41,8 @@ export function useSettingsDialogTabName() {
   return useAtom(settingsDialogTabNameAtom)
 }
 
+export const manualScanAtom = atom<{ reset: () => void }>()
+
 const isGameOverlayPendingAtom = atom(false)
 export function useIsGameOverlayPendingAtom() {
   return useAtom(isGameOverlayPendingAtom)

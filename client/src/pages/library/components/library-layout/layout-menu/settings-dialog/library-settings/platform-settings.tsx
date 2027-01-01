@@ -84,7 +84,9 @@ export function PlatformSettings() {
                 </Button>
               </Callout.Root>
             ) : null}
-            {data?.running ? <output>{t('mountedLibrary.scanning')}</output> : null}
+            {data?.running ? (
+              <output>{t(data.restoring ? 'mountedLibrary.restoring' : 'mountedLibrary.scanning')}</output>
+            ) : null}
             {data && !data.running && !data.error && detectedPlatforms.length === 0 ? (
               <p className='text-sm'>{t('mountedLibrary.noDetected')}</p>
             ) : null}

@@ -88,7 +88,7 @@ public sealed class Metadata
         await using var site = new TestSite(mounted: true) { ProviderCertificate = certificate.RawData };
         site.Settings["SHARED_ROM_METADATA_ENABLED"] = "true";
         site.Settings["MSLEUTH_HOST"] = provider.Origin + "/";
-        site.Source("roms/nes/Unlabelled.zip", ZippedCartridge());
+        site.Source("roms/nes/Unlabelled.zip", ZippedCartridge("./Nested/Pulse.nes", "./.hidden/Ignore.nes", "./__MACOSX/Ignore.nes"));
         var before = site.SourceSnapshot();
         await site.StartIndexedAsync();
         using var http = site.Client();
@@ -96,6 +96,12 @@ public sealed class Metadata
         var rom = $"roms/{id}";
         var match = rom + "/match";
         (await http.Api("POST", rom + "/retry-artwork")).Is(new { artwork = "no-title" });
+        site.Sql("""
+            UPDATE roms SET mounted_source=json_set(mounted_source,'$.identification',
+                json_object('version',1,'revision',json_extract(mounted_source,'$.revision'),
+                            'mode','ambiguous','error','Invalid mounted source path'))
+            WHERE id=$id
+            """, ("$id", id));
         await RunJob(http, site, "metadata");
         Assert.Single(lookups).Is(new { platform = "nes", files = new[] { new { name = "Pulse.nes", md5 = Md5 } } });
         var enriched = await http.Get(rom);
@@ -110,7 +116,7 @@ public sealed class Metadata
         var identification = source.GetProperty("identification");
         Assert.Equal("zip-entry", identification.Text("mode"));
         Assert.Equal("content", identification.Text("confidence"));
-        Assert.Equal("Nested/Pulse.nes", identification.Text("payloadName"));
+        Assert.Equal("./Nested/Pulse.nes", identification.Text("payloadName"));
         Assert.Equal(Md5, identification.Text("md5"));
         Assert.Contains($"/{Platform}/Named_Boxarts/Beacon.png", artwork);
         Assert.Contains(artwork, path => path.StartsWith("/gh/libretro-thumbnails/", StringComparison.Ordinal));
@@ -130,7 +136,11 @@ public sealed class Metadata
         refreshed.GetProperty("mountedSource").GetProperty("identification").Is(identification);
         Assert.Single(lookups);
 
+        site.Sql("UPDATE roms SET mounted_source=json_set(mounted_source, '$.identification.version', 1) WHERE id=$id",
+            ("$id", id));
         var identified = await http.Api("POST", rom + "/identify", new { launchboxId = 77 });
+        identified.GetProperty("mountedSource").GetProperty("identification").GetProperty("hashedAt")
+            .Is(identification.GetProperty("hashedAt"));
         Assert.Equal(77, identified.GetProperty("launchboxGameId").GetInt32());
         Assert.Equal("manual", identified.GetProperty("mountedSource").Text("metadata"));
         lookups.Last().Is(new { conditions = new[] { new { launchboxId = 77 } } });
@@ -165,19 +175,46 @@ public sealed class Metadata
         Assert.Equal(before, site.SourceSnapshot());
     }
 
-    private static byte[] ZippedCartridge()
+    [Fact]
+    public async Task ZipRootPrefixDoesNotPermitDuplicateOrUnsafeMembers()
+    {
+        await using var site = new TestSite(mounted: true);
+        site.Settings["SHARED_ROM_METADATA_ENABLED"] = "true";
+        site.Source("roms/nes/Duplicate.zip", ZippedCartridge("Nested/Pulse.nes", "./Nested/Pulse.nes"));
+        site.Source("roms/nes/Parent.zip", ZippedCartridge("./../Pulse.nes"));
+        site.Source("roms/nes/Interior.zip", ZippedCartridge("./Nested/./Pulse.nes"));
+        site.Source("roms/nes/Absolute.zip", ZippedCartridge(".//Pulse.nes"));
+        site.Source("roms/nes/Encoded.zip", ZippedCartridge("./Nested/%2e%2e/Pulse.nes"));
+        await site.StartIndexedAsync();
+        using var http = site.Client();
+        await RunJob(http, site, "metadata", total: 5, errors: 5);
+        var games = await http.Get("roms");
+        foreach (var game in games.GetProperty("roms").EnumerateArray())
+        {
+            var identification = game.GetProperty("mountedSource").GetProperty("identification");
+            Assert.Equal("ambiguous", identification.Text("mode"));
+            Assert.False(identification.TryGetProperty("md5", out _));
+        }
+        Assert.Contains("duplicate paths", games.Rom("Duplicate.zip").GetProperty("mountedSource").Text("metadataError"));
+    }
+
+    private static byte[] ZippedCartridge(params string[] names)
     {
         using var memory = new MemoryStream();
         using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
         {
-            using (var game = archive.CreateEntry("Nested/Pulse.nes").Open()) game.Write(Cartridge());
+            foreach (var name in names)
+            {
+                using var game = archive.CreateEntry(name).Open();
+                game.Write(Cartridge());
+            }
             using var note = archive.CreateEntry("readme.txt").Open();
             note.Write("not a cartridge"u8);
         }
         return memory.ToArray();
     }
 
-    private static async Task RunJob(HttpClient http, TestSite site, string operation)
+    private static async Task RunJob(HttpClient http, TestSite site, string operation, int total = 1, int errors = 0)
     {
         var status = await http.Api("POST", "mounted-library/" + operation, new { platform = "nes" });
         Assert.True(status.GetProperty("networkAllowed").GetBoolean());
@@ -190,9 +227,9 @@ public sealed class Metadata
             await Task.Delay(25, timeout.Token);
             progress = (await http.Get("mounted-library")).GetProperty("metadata");
         }
-        Assert.Equal(1, progress.GetProperty("total").GetInt32());
-        Assert.Equal(1, progress.GetProperty("processed").GetInt32());
-        if (progress.GetProperty("errors").GetInt32() != 0)
+        Assert.Equal(total, progress.GetProperty("total").GetInt32());
+        Assert.Equal(total, progress.GetProperty("processed").GetInt32());
+        if (progress.GetProperty("errors").GetInt32() != errors)
             Assert.Fail($"{progress}\n{await http.Get("roms")}\n{site.Log}");
         Assert.True(progress.Timestamp("lastStartedAt") <= progress.Timestamp("lastFinishedAt"));
     }

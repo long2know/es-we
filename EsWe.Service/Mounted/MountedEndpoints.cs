@@ -10,20 +10,34 @@ internal static partial class Api
         MapEsdeOverlay(mounted);
         MapScraper(mounted);
         mounted.MapGet("", (MountedLibrary library) => Results.Json(library.Status()));
-        mounted.MapPost("", async (MountedLibrary library) => Results.Json(await library.RescanAsync()));
+        mounted.MapPost("", async (HttpContext c, MountedLibrary library) =>
+        {
+            RequireMountedAdmin(c);
+            return Results.Json(await library.RescanAsync());
+        });
+        mounted.MapPost("/cancel", async (HttpContext c, MountedLibrary library) =>
+        {
+            RequireMountedAdmin(c);
+            return Results.Json(await library.CancelScanAsync());
+        });
         mounted.MapPatch("", UpdateMountedSettings);
         mounted.MapGet("/hidden", (HttpContext c, MountedLibrary library) =>
         {
-            if (!IsAdmin(c)) throw new ApiError(403, "Forbidden");
+            RequireMountedAdmin(c);
             c.Response.Headers.CacheControl = "private, no-store";
             return Results.Json(library.HiddenGames());
         });
         mounted.MapPost("/hidden/{id}/restore", (HttpContext c, string id, MountedLibrary library) =>
         {
-            if (!IsAdmin(c)) throw new ApiError(403, "Forbidden");
+            RequireMountedAdmin(c);
             library.RestoreHidden(id);
             return Results.Json(new { id });
         });
+    }
+
+    private static void RequireMountedAdmin(HttpContext c)
+    {
+        if (!IsAdmin(c)) throw new ApiError(403, "Forbidden");
     }
 
     private static async Task<IResult> UpdateMountedSettings(HttpContext c, MountedLibrary library)
@@ -32,6 +46,7 @@ internal static partial class Api
         using var body = await JsonDocument.ParseAsync(c.Request.Body, cancellationToken: c.RequestAborted);
         if (body.RootElement.ValueKind != JsonValueKind.Object)
             return InvalidField(null, "Invalid input: expected object", "invalid_type");
+        if (body.RootElement.TryGetProperty("scanIntervalSeconds", out _)) RequireMountedAdmin(c);
         bool? automatic = null;
         int? interval = null;
         var extra = new List<string>();

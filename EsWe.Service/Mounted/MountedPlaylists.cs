@@ -127,13 +127,13 @@ internal sealed partial class MountedLibrary
         source["playlist"] = new JsonObject { ["discs"] = discs, ["revision"] = revision };
     }
 
-    private static string[]? InferDiskNames(MountedRoot root, string directory)
+    private static string[]? InferDiskNames(MountedRoot root, string directory, CancellationToken ct = default)
     {
         root.AssertAvailable();
         var ordered = new SortedDictionary<int, string>();
         string? identity = null;
         int? total = null;
-        foreach (var (name, stat) in MountedFs.ListDirectory(root.PathFor(directory)))
+        foreach (var (name, stat) in MountedFs.ListDirectory(root.PathFor(directory), ct))
         {
             if (!stat.IsRegular) return null;
             var ext = Extension(name).ToLowerInvariant();
@@ -162,6 +162,7 @@ internal sealed partial class MountedLibrary
         var folders = new Dictionary<string, List<ScanItem>>(StringComparer.Ordinal);
         foreach (var item in discovered.Values)
         {
+            ct.ThrowIfCancellationRequested();
             var amiga = HasAmigaPlaylists(item.Platform);
             if (!amiga && item.Platform != "psx") continue;
             var ext = Extension(item.Relative).ToLowerInvariant();
@@ -198,7 +199,7 @@ internal sealed partial class MountedLibrary
             var matching = manifests.Where(item => item.Relative.Equals(expected, StringComparison.OrdinalIgnoreCase)).ToList();
             var descriptor = matching.Count == 1 ? matching[0] : null;
             if (manifests.Count == 0 && members.Count is >= 2 and <= MaxFloppies &&
-                InferDiskNames(root, directory) is { } names)
+                InferDiskNames(root, directory, ct) is { } names)
             {
                 var first = members[0];
                 var source = NewSource(expected, "inferred", first.Source["metadata"]!.GetValue<string>());

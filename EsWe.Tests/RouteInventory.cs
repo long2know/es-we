@@ -35,6 +35,7 @@ public sealed class RouteInventory(InventorySite fixture) : IClassFixture<Invent
     [InlineData("GET", "mounted-library", 400)]
     [InlineData("PATCH", "mounted-library", 400)]
     [InlineData("POST", "mounted-library", 400)]
+    [InlineData("POST", "mounted-library/cancel", 400)]
     [InlineData("GET", "mounted-library/hidden", 400)]
     [InlineData("POST", "mounted-library/hidden/:id/restore", 400)]
     [InlineData("POST", "mounted-library/metadata", 400)]

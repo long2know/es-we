@@ -16,7 +16,7 @@ services:
         EsWe__SharedLibraryOnly: ${ESWE_SHARED_LIBRARY_ONLY:-true}
         EsWe__SharedRomDirectory: ${ESWE_SHARED_ROM_DIRECTORY:-/app/roms}
         EsWe__SharedBiosDirectory: ${ESWE_SHARED_BIOS_DIRECTORY:-/app/bios}
-        EsWe__SharedRomScanInterval: ${ESWE_SHARED_ROM_SCAN_INTERVAL:-300}
+        EsWe__SharedRomScanInterval: ${ESWE_SHARED_ROM_SCAN_INTERVAL:-0}
         EsWe__SharedRomMetadataEnabled: ${ESWE_SHARED_ROM_METADATA_ENABLED:-true}
         EsWe__DataDirectory: ${ESWE_DATA_DIRECTORY:-/app/data}
         EsWe__StorageDirectory: ${ESWE_STORAGE_DIRECTORY:-/app/data/storage}

@@ -99,6 +99,7 @@ export function ToolsSettings({ settings, onSaved }: Readonly<ToolsSettingsProps
       </p>
       <div className='flex flex-col gap-2'>
         <h3 className='font-semibold'>{t('esde.tools.credentials', 'Provider credentials')}</h3>
+        <p className='text-sm'>{t('esde.tools.requirements')}</p>
         <p className='text-sm'>
           {t('esde.tools.private', 'Credentials stay on the server. Leave a field blank to keep its saved value.')}
         </p>

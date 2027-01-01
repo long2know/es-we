@@ -20,6 +20,7 @@ internal sealed partial class MountedLibrary
         internal Dictionary<string, bool> FloppyZips { get; init; } = [];
         internal string[] Warnings { get; init; } = [];
         internal bool Running { get; init; }
+        internal bool Restoring { get; init; }
         internal string? Error { get; init; }
         internal string? Started { get; init; }
         internal string? Finished { get; init; }
@@ -70,7 +71,7 @@ internal sealed partial class MountedLibrary
         _overlayWrites.Wait(ct);
         try
         {
-            esde.Scan(discovered.Select(pair => (pair.Key, pair.Value.Platform, pair.Value.Source)));
+            esde.Scan(discovered.Select(pair => (pair.Key, pair.Value.Platform, pair.Value.Source)), ct);
         }
         finally
         {
@@ -111,7 +112,7 @@ internal sealed partial class MountedLibrary
 
     private static SqliteTransaction BeginScanWrite(SqliteConnection connection, CancellationToken ct)
     {
-        // SQLite waits synchronously for a writer. Keep its normal timeout, but check shutdown between waits.
+        // SQLite waits synchronously for a writer. Keep its normal timeout, but check cancellation between waits.
         var timeout = connection.DefaultTimeout;
         var deadline = Environment.TickCount64 + timeout * 1000L;
         try
@@ -141,10 +142,15 @@ internal sealed partial class MountedLibrary
         using var connection = Db.Open();
         using var transaction = BeginScanWrite(connection, ct);
         ct.ThrowIfCancellationRequested();
-        var existing = connection.Query<RomRow>("""
+        var existing = new Dictionary<string, RomRow>(StringComparer.Ordinal);
+        foreach (var rom in connection.Query<RomRow>("""
             SELECT id, file_id, platform, mounted_source FROM roms
             WHERE user_id IS NULL AND mounted_source IS NOT NULL
-            """, transaction: transaction).ToDictionary(rom => rom.FileId);
+            """, transaction: transaction, buffered: false))
+        {
+            ct.ThrowIfCancellationRequested();
+            existing.Add(rom.FileId, rom);
+        }
         var now = Api.Now();
         foreach (var (fileId, item) in discovered)
         {
@@ -202,10 +208,10 @@ internal sealed partial class MountedLibrary
                 """, new { rom.Id, Source = source.ToJsonString(), Now = now }, transaction);
         }
         // Do not publish even a partial reconciliation if a mount disappeared
-        // while the database writer was busy or the host is shutting down.
-        ct.ThrowIfCancellationRequested();
+        // while the database writer was busy or the scan was canceled.
         roots.Roms.AssertAvailable();
         roots.Bios?.AssertAvailable();
+        ct.ThrowIfCancellationRequested();
         transaction.Commit();
     }
 }

@@ -1,6 +1,6 @@
 import { Spinner } from '@fluentui/react-components'
 import { useAtom } from 'jotai'
-import { startTransition, useEffect, useRef, useState } from 'react'
+import { memo, startTransition, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigation, useRevalidator } from 'react-router'
 import { preferenceAtom } from '#@/pages/atoms.ts'
@@ -9,7 +9,8 @@ import { Callout } from '#@/ui/index.ts'
 import { useEmulatorLaunched, useSettingsDialogOpen, useSettingsDialogTabName } from '../../atoms.ts'
 import { useMountedLibrary } from '../../hooks/use-mounted-library.ts'
 
-export function MountedScanStatus() {
+// Changing the selected game must not keep restarting SWR's scan polling timer.
+export const MountedScanStatus = memo(function MountedScanStatus() {
   const { t } = useTranslation()
   const { mountedLibrary } = useGlobalLoaderData()
   const [launched] = useEmulatorLaunched()
@@ -73,10 +74,10 @@ export function MountedScanStatus() {
         ) : (
           <>
             <Spinner aria-hidden size='tiny' />
-            {t('mountedLibrary.scanning')}
+            {t(data?.restoring ? 'mountedLibrary.restoring' : 'mountedLibrary.scanning')}
           </>
         )}
       </Callout.Text>
     </Callout.Root>
   )
-}
+})

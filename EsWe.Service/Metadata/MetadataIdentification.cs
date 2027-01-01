@@ -14,16 +14,25 @@ internal sealed partial class MountedLibrary
     private async Task<JsonObject> IdentifyContentAsync(RomRow rom, JsonObject source, CancellationToken ct)
     {
         var revision = source["revision"]!.GetValue<string>();
-        if (source["identification"] is JsonObject previous && previous["version"]?.GetValue<int>() == 1 &&
-            previous["revision"]?.GetValue<string>() == revision)
-            return previous;
+        var extension = Path.GetExtension(rom.FileName).ToLowerInvariant();
+        var zip = extension == ".zip" && rom.Platform != "arcade" && !AmigaSystem(rom.Platform);
+        var version = zip ? 2 : 1;
+        if (source["identification"] is JsonObject previous && previous["revision"]?.GetValue<string>() == revision)
+        {
+            // Version 1 rejected ZIP members rooted at "./". Reuse all other revision-matched results.
+            var cachedVersion = previous["version"]?.GetValue<int>();
+            if (cachedVersion == version || cachedVersion == 1 &&
+                (previous["mode"]?.GetValue<string>() != "ambiguous" ||
+                 previous["error"]?.GetValue<string>() != "Invalid mounted source path"))
+                return previous;
+        }
 
         var identification = new JsonObject
         {
             ["mode"] = "name-only",
             ["name"] = Path.GetFileName(rom.FileName),
             ["revision"] = revision,
-            ["version"] = 1
+            ["version"] = version
         };
         JsonObject FilenameOnly(string error)
         {
@@ -31,7 +40,6 @@ internal sealed partial class MountedLibrary
             return identification;
         }
 
-        var extension = Path.GetExtension(rom.FileName).ToLowerInvariant();
         if (AmigaSystem(rom.Platform) && extension is ".zip" or ".lha" or ".adz" or ".dms" or ".hdf" or ".hdz")
             return FilenameOnly("Amiga archives and hardfiles are identified by filename only");
         if (source["unsupportedReason"] != null || NonPayloadExtensions.Contains(extension))
@@ -41,7 +49,7 @@ internal sealed partial class MountedLibrary
         await using var stream = file.OpenRead();
         if (stream.Length is 0 or > IdentificationLimit)
             return FilenameOnly("Content is empty or larger than the 100 MiB identification limit; filename fallback only");
-        if (extension == ".zip" && rom.Platform != "arcade")
+        if (zip)
         {
             try
             {
@@ -83,19 +91,23 @@ internal sealed partial class MountedLibrary
         foreach (var entry in archive.Entries)
         {
             ct.ThrowIfCancellationRequested();
-            if (entry.FullName.EndsWith('/')) continue;
-            MountedFs.ValidateRelativePath(entry.FullName);
-            if (!names.Add(entry.FullName) || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000)
+            if (entry.FullName == "./") continue;
+            var path = entry.FullName.StartsWith("./", StringComparison.Ordinal) ? entry.FullName[2..] : entry.FullName;
+            var directory = path.EndsWith('/');
+            if (directory) path = path[..^1];
+            MountedFs.ValidateRelativePath(path);
+            if (!names.Add(path) || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000)
                 throw new InvalidDataException("ZIP contains duplicate paths or symbolic links");
+            if (directory) continue;
             if (entry.Length < 0 || entry.Length > IdentificationLimit - expanded ||
                 (double)entry.Length / Math.Max(1, entry.CompressedLength) > 1000)
                 throw new InvalidDataException("ZIP expanded size or compression ratio exceeds identification limits");
             expanded += entry.Length;
-            if (entry.FullName.Split('/').Any(part => part.StartsWith('.') || part == "__MACOSX"))
+            if (path.Split('/').Any(part => part.StartsWith('.') || part == "__MACOSX"))
                 continue;
             if (entry.IsEncrypted)
                 throw new InvalidDataException("Encrypted ZIP entries cannot be identified safely");
-            if (!extensions.Contains(Path.GetExtension(entry.FullName))) continue;
+            if (!extensions.Contains(Path.GetExtension(path))) continue;
             if (candidate != null)
                 throw new InvalidDataException("Ambiguous ZIP: multiple eligible ROM payloads; no member was selected");
             candidate = entry;
