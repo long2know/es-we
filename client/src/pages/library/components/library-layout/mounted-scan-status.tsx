@@ -8,6 +8,7 @@ import { useGlobalLoaderData } from '#@/pages/hooks/use-global-loader-data.ts'
 import { Callout } from '#@/ui/index.ts'
 import { useEmulatorLaunched, useSettingsDialogOpen, useSettingsDialogTabName } from '../../atoms.ts'
 import { useMountedLibrary } from '../../hooks/use-mounted-library.ts'
+import { MountedScanProgress } from './mounted-scan-progress.tsx'
 
 // Changing the selected game must not keep restarting SWR's scan polling timer.
 export const MountedScanStatus = memo(function MountedScanStatus() {
@@ -57,26 +58,27 @@ export const MountedScanStatus = memo(function MountedScanStatus() {
 
   return (
     <Callout.Root
+      aria-atomic='false'
       aria-live='polite'
-      className='relative z-1 mx-4 mt-3 lg:mx-8'
+      className='mounted-scan-status relative z-1 mx-4 mt-3 lg:mx-8'
       color={unavailable || data?.error ? 'amber' : undefined}
       data-testid='mounted-scan-status'
       role='status'
       size='1'
     >
-      <Callout.Text as='div' className='flex items-center gap-2'>
+      <Callout.Text as='div' className='flex min-w-0 items-center gap-2 py-1.5 whitespace-normal text-(--colorNeutralForeground1)'>
         {unavailable ? (
           t('mountedLibrary.loadFailed')
         ) : data?.error ? (
           <span>
             {t('mountedLibrary.scan')}: {t('common.failed')} · {t('nav.settings')} › {t('settings.romMetadata')}
           </span>
-        ) : (
+        ) : data ? (
           <>
             <Spinner aria-hidden size='tiny' />
-            {t(data?.restoring ? 'mountedLibrary.restoring' : 'mountedLibrary.scanning')}
+            <MountedScanProgress data={data} />
           </>
-        )}
+        ) : null}
       </Callout.Text>
     </Callout.Root>
   )

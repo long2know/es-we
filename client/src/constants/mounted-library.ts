@@ -39,6 +39,11 @@ export interface MountedLibraryStatus {
   lastSuccessfulScanAt?: string
   restoring?: boolean
   running: boolean
+  scanProgress?: {
+    phase: 'index' | 'roms' | 'playlists' | 'media' | 'bios' | 'saving'
+    processed?: number
+    total?: number
+  }
   unavailable: number
   unsupported: number
   warnings: string[]

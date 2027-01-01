@@ -80,7 +80,7 @@ export function SystemCarousel() {
           >
             {systems.map(({ name, text, iconUrl, to }, i) => {
               const active = i === index
-              const page = position.games[name]?.page
+              const game = position.games[name]
               return (
                 <Link
                   aria-current={active}
@@ -92,7 +92,7 @@ export function SystemCarousel() {
                   onClick={() => remember(name)}
                   onFocus={() => remember(name)}
                   tabIndex={active ? 0 : -1}
-                  to={page > 1 ? `${to}?page=${page}` : to}
+                  to={{ pathname: to, search: game?.search ?? (game?.page > 1 ? `page=${game.page}` : '') }}
                 >
                   <img
                     alt=''

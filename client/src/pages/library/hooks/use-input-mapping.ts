@@ -34,11 +34,12 @@ export function useInputMapping() {
       cancelButton,
       cancelKey,
       confirmButton,
+      confirmButtonStyle,
       confirmKey,
       gamepad: gamepadMapping,
       keyboard: keyboardMapping,
     }),
-    [gamepadMapping, keyboardMapping, cancelButton, cancelKey, confirmButton, confirmKey],
+    [gamepadMapping, keyboardMapping, cancelButton, cancelKey, confirmButton, confirmButtonStyle, confirmKey],
   )
   return mapping
 }

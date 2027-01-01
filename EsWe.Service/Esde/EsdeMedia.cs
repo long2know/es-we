@@ -24,7 +24,8 @@ internal sealed record EsdeWriteResult(string[] Written, string[] Skipped);
 internal sealed partial class EsdeIndex
 {
     private static readonly string[] MediaKinds = ["covers", "3dboxes", "miximages", "screenshots", "videos", "manuals", "marquees"];
-    private sealed record IndexedMedia(Game Game, string Kind, MountedRoot Root, string Relative, string Revision,
+    private sealed record MediaMatch(string Relative, MountedStat Stat);
+    private sealed record IndexedMedia(string Id, Game Game, string Kind, MountedRoot Root, string Relative, string Revision,
         bool Overlay, IndexedMedia? Source);
     private readonly Dictionary<string, IndexedMedia> mediaFiles = new(StringComparer.Ordinal);
     private readonly Dictionary<(string FileId, string Kind), string?> overlayTargets = [];
@@ -86,6 +87,33 @@ internal sealed partial class EsdeIndex
         _ => false
     };
 
+    private static void ValidateMediaStat(MountedRoot root, string kind, MountedStat stat)
+    {
+        root.CheckMount(stat);
+        if (!stat.IsRegular || !stat.Readable || stat.Links != 1 || stat.Size <= 0 ||
+            root.MountId != null && stat.Size > EsdeAsset.MaxBytes(kind))
+            throw new InvalidDataException("Invalid ES-DE media");
+    }
+
+    private static (string Id, string Revision) IdentifyMedia(MountedRoot root, Game game, string kind,
+        MediaMatch match, string? savedId)
+    {
+        if (savedId != null)
+        {
+            // Only reuse the signature check for the exact root, game, path and revision found by this walk.
+            var revision = match.Stat.Revision;
+            var id = MediaId(root, game, match.Relative, revision);
+            if (id == savedId)
+            {
+                MountedFs.ValidateRelativePath(match.Relative);
+                ValidateMediaStat(root, kind, match.Stat);
+                return (id, revision);
+            }
+        }
+        var file = CheckMedia(root, kind, match.Relative);
+        return (MediaId(root, game, match.Relative, file.Revision), file.Revision);
+    }
+
     private static MountedFile CheckMedia(MountedRoot root, string kind, string relative, string? expected = null)
     {
         using var stream = root.Open(relative);
@@ -93,12 +121,12 @@ internal sealed partial class EsdeIndex
         var revision = stat.Revision;
         if (expected != null && expected != revision)
             throw new ApiError(409, "ES-DE media changed; rescan the mounted library");
+        ValidateMediaStat(root, kind, stat);
         Span<byte> header = stackalloc byte[256];
         var count = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
         var extension = Path.GetExtension(relative).ToLowerInvariant();
-        if (stat.Links != 1 || MountedFs.Stat(stream) != stat ||
-            root.MountId != null && stat.Size > EsdeAsset.MaxBytes(kind) ||
-            MediaType(kind, extension) is not { } type || !ValidSignature(extension, header[..count]))
+        if (MountedFs.Stat(stream) != stat || MediaType(kind, extension) is not { } type ||
+            !ValidSignature(extension, header[..count]))
             throw new InvalidDataException("Invalid ES-DE media");
         return new MountedFile(root.PathFor(relative), revision, type) { Root = root };
     }
@@ -134,10 +162,9 @@ internal sealed partial class EsdeIndex
             foreach (var (game, file) in selected)
             {
                 ct.ThrowIfCancellationRequested();
-                var id = MediaId(file.Root, game, file.Relative, file.Revision);
-                mediaFiles[id] = file;
+                mediaFiles[file.Id] = file;
                 var media = Entry(game)["media"] ??= new JsonArray();
-                media.AsArray().Add(new JsonObject { ["fileId"] = id, ["kind"] = kind });
+                media.AsArray().Add(new JsonObject { ["fileId"] = file.Id, ["kind"] = kind });
             }
         }
         if (invalid)
@@ -145,7 +172,7 @@ internal sealed partial class EsdeIndex
 
         void Collect(MountedRoot root, string kind, bool isOverlay, Dictionary<Game, IndexedMedia> selected)
         {
-            var matches = new Dictionary<Game, string?>();
+            var matches = new Dictionary<Game, MediaMatch?>();
             var pending = new Stack<string>();
             pending.Push("");
             while (pending.TryPop(out var directory))
@@ -166,7 +193,7 @@ internal sealed partial class EsdeIndex
                         else if (stat.IsRegular &&
                             system.Stems.GetValueOrDefault(prefix + Path.GetFileNameWithoutExtension(name)) is { } game &&
                             MediaType(kind, Path.GetExtension(name).ToLowerInvariant()) != null)
-                            AddUnique(matches, game, $"{folder}/{name}");
+                            AddUnique(matches, game, new MediaMatch($"{folder}/{name}", stat));
                     }
                 }
                 catch (Exception error) when (SourceError(error))
@@ -176,17 +203,17 @@ internal sealed partial class EsdeIndex
                 }
             }
 
-            foreach (var (game, relative) in matches)
+            foreach (var (game, match) in matches)
             {
                 ct.ThrowIfCancellationRequested();
-                if (isOverlay) overlayTargets[(game.FileId, kind)] = relative == null ? null : Stem(relative);
-                if (relative == null)
+                if (isOverlay) overlayTargets[(game.FileId, kind)] = match == null ? null : Stem(match.Relative);
+                if (match == null)
                     continue;
                 try
                 {
-                    var file = CheckMedia(root, kind, relative);
-                    selected[game] = new(game, kind, root, relative, file.Revision, isOverlay,
-                        selected.GetValueOrDefault(game));
+                    var savedId = system.SavedMedia.GetValueOrDefault((game.FileId, kind));
+                    var (id, revision) = IdentifyMedia(root, game, kind, match, savedId);
+                    selected[game] = new(id, game, kind, root, match.Relative, revision, isOverlay, selected.GetValueOrDefault(game));
                 }
                 catch (Exception error) when (SourceError(error))
                 {

@@ -40,8 +40,8 @@ export function useGamepadMapping() {
       Select: mapping.input_player1_select_btn,
       Start: mapping.input_player1_start_btn,
     }
-    const [fastForwardKey, fastForwardPrefix] = mapping.$fast_forward.split(/\s+\+\s/u).toReversed()
-    const [rewindKey] = mapping.$rewind.split(/\s+\+\s/u).toReversed()
+    const [fastForwardKey, fastForwardPrefix] = (mapping.$fast_forward ?? '').split(/\s+\+\s/u).toReversed()
+    const [rewindKey] = (mapping.$rewind ?? '').split(/\s+\+\s/u).toReversed()
     // RetroArch's INI accepts the literal "nul" when the player disables the hotkey prefix.
     const shortcuts: Record<`input_${string}_btn`, string> = {
       input_enable_hotkey_btn: buttonNameMap[fastForwardPrefix] || 'nul',

@@ -17,11 +17,23 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
         internal string Platform { get; } = platform;
         internal Dictionary<string, Game?> Paths { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, Game?> Stems { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<(string FileId, string Kind), string?> SavedMedia { get; } = [];
 
         internal void Add(string relative, Game? game)
         {
             AddUnique(Paths, relative, game);
             AddUnique(Stems, Stem(relative), game);
+        }
+
+        internal void AddSavedMedia(string fileId, JsonObject source)
+        {
+            if (source["esde"] is not JsonObject esde || esde["media"] is not JsonArray files ||
+                files.Count > MediaKinds.Length) return;
+            foreach (var item in files)
+                if (item is JsonObject { Count: 2 } file &&
+                    file["kind"] is JsonValue kind && kind.TryGetValue<string>(out var name) &&
+                    file["fileId"] is JsonValue id && id.TryGetValue<string>(out var value))
+                    AddUnique(SavedMedia, (fileId, name), value);
         }
     }
 
@@ -64,7 +76,8 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
             map[key] = null;
     }
 
-    internal void Scan(IEnumerable<(string FileId, string Platform, JsonObject Source)> discovered, CancellationToken ct = default)
+    internal void Scan(IEnumerable<(string FileId, string Platform, JsonObject Source)> discovered,
+        CancellationToken ct = default, Action<int, int>? progress = null)
     {
         ct.ThrowIfCancellationRequested();
         var lists = Available(roots.Gamelists, "gamelists");
@@ -84,11 +97,14 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
                 systems[name] = system = new SystemGames(name, platform);
             var game = source["groupedBy"] != null ? null : GameFor(fileId, source);
             system.Add(relative, game);
+            if (game != null) system.AddSavedMedia(fileId, source);
             if (game?.PlaylistRevision != null && Path.GetDirectoryName(relative) is { Length: > 0 } folder &&
                 Path.GetFileName(folder).Equals(Path.GetFileName(relative), StringComparison.OrdinalIgnoreCase))
                 system.Add(folder, game);
         }
 
+        var processed = 0;
+        progress?.Invoke(processed, systems.Count);
         foreach (var system in systems.Values)
         {
             ct.ThrowIfCancellationRequested();
@@ -104,6 +120,7 @@ internal sealed partial class EsdeIndex(EsWeOptions options)
                 if (game == null) ambiguousStems.Add($"{system.Name}/{stem}");
             if (media != null || overlayMedia != null)
                 MatchMedia(media, overlayMedia, system, ct);
+            progress?.Invoke(++processed, systems.Count);
         }
     }
 

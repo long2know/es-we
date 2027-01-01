@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type APIRequestContext, type Page, type Response as BrowserResponse } from '@playwright/test'
-import { installPad, pressPad } from './esde/gamepad.ts'
+import type { RomPage } from '../src/api/models.ts'
+import { installPad, nintendoPad, pressPad, remappedPad } from './esde/gamepad.ts'
 import { backdrop, createPaletteCartridge } from './nes.ts'
 
 interface Account {
@@ -230,9 +231,9 @@ test('FCEUmm plays an uploaded cartridge and restores the saved machine in a new
   }
 })
 
-async function paletteShelf(page: Page) {
+async function paletteShelf(page: Page, count = 12) {
   const games = new Map<string, Rom>()
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < count; i++) {
     const buffer = createPaletteCartridge()
     // Distinguish uploads in unused CHR space without changing the program.
     buffer[buffer.length - 1] = i
@@ -245,9 +246,175 @@ async function paletteShelf(page: Page) {
   return games
 }
 
+async function pagedShelf(page: Page) {
+  const [first, last] = (await paletteShelf(page, 2)).values()
+  await expect(await page.request.post('api/v1/favorites', { data: { romId: last.id } })).toBeOK()
+  const endpoint = 'library/platform/nes.data'
+  const response = await page.request.get(`${endpoint}?filter=Palette`, { headers: { Accept: 'application/json' } })
+  await expect(response).toBeOK()
+  const data: RomPage = await response.json()
+  expect(data.roms.map(rom => rom.id)).toEqual([first.id, last.id])
+
+  // Pad only the unfiltered loader. Find and Favorites must retrieve the real uploads from the service.
+  const { size } = data.pagination
+  const padding = Array.from({ length: 10 * size }, (_, i) => {
+    const id = `Orbit-${String(i + 1).padStart(4, '0')}`
+    return { ...data.roms[0], id, fileName: `${id}.nes`, gameName: id }
+  })
+  const shelf = [...padding, ...data.roms]
+  function unfiltered(url: URL) {
+    return url.pathname.endsWith(`/${endpoint}`) && !url.searchParams.has('filter') && !url.searchParams.has('favorite')
+  }
+  await page.route(unfiltered, async route => {
+    const current = Number(new URL(route.request().url()).searchParams.get('page') ?? 1)
+    const start = (current - 1) * size
+    const pagination = { current, pages: Math.ceil(shelf.length / size), size, total: shelf.length }
+    await route.fulfill({ response, json: { ...data, gameFilter: '', pagination, roms: shelf.slice(start, start + size) } })
+  })
+  return { first, last, start: padding[0], secondPage: padding[size] }
+}
+
+test.describe('ES-DE discovery', () => {
+  test.use({ hasTouch: true })
+
+  test.beforeEach(async ({ baseURL, page, request }) => {
+    const origin = new URL(baseURL!).origin
+    await page.route(url => url.origin !== origin, route => route.abort())
+    await newPlayer(page, request)
+    await page.addInitScript(installPad)
+  })
+
+  test('jump across pages and find an off-page game with keyboard, Xbox controls and touch', async ({ page }) => {
+    await expect(await page.request.post('api/v1/preference', { data: { input: { confirmButtonStyle: 'xbox' } } })).toBeOK()
+    const { first, last, start, secondPage } = await pagedShelf(page)
+    await page.getByTestId('esde-toggle').click()
+    await expect(page.getByTestId('esde-carousel')).toBeVisible()
+    await page.goto('library/platform/nes?sort=name')
+    const current = page.locator('[data-testid=esde-game][aria-current=true]')
+    const input = page.getByTestId('esde-find-input')
+    const favorites = page.getByTestId('esde-find-favorites')
+    const picker = page.getByTestId('esde-find-page')
+
+    async function selected(id: string) {
+      await expect(current).toHaveAttribute('data-rom-id', id)
+      await expect(current).toBeFocused()
+      await expect(current).toBeInViewport({ ratio: 1 })
+    }
+
+    await selected(start.id)
+    await expect(page.locator('.esde-hints kbd').first()).toHaveAttribute('data-button', '0')
+    await page.keyboard.press('End')
+    await selected(last.id)
+    expect(new URL(page.url()).searchParams.get('page')).toBe('11')
+    await page.keyboard.press('Home')
+    await selected(start.id)
+    await pressPad(page, 7)
+    await selected(last.id)
+    await pressPad(page, 6)
+    await selected(start.id)
+
+    for (const size of [{ width: 1920, height: 1080 }, { width: 1012, height: 632 }, { width: 844, height: 390 }]) {
+      await page.setViewportSize(size)
+      await expect(page.locator('.esde-hints')).toBeInViewport({ ratio: 1 })
+      await expect(page.getByTestId('esde-find')).toBeInViewport({ ratio: 1 })
+      await selected(start.id)
+    }
+    await pressPad(page, 8)
+    await expect(input).toBeFocused()
+    await pressPad(page, 13)
+    await expect(favorites).toBeFocused()
+    await pressPad(page, 13)
+    await expect(picker).toBeFocused()
+    await pressPad(page, 15)
+    await expect(picker).toHaveValue('2')
+    await pressPad(page, 0)
+    await selected(secondPage.id)
+
+    await page.keyboard.press('/')
+    await expect(input).toBeFocused()
+    await input.fill('Palette-0')
+    await input.press('Enter')
+    await selected(first.id)
+    await expect(page.getByTestId('esde-game')).toHaveCount(1)
+    const filtered = page.url()
+    const query = new URL(filtered).searchParams
+    expect(query.get('filter')).toBe('Palette-0')
+    expect(query.get('sort')).toBe('name')
+    expect(query.get('page') ?? '1').toBe('1')
+    await pressPad(page, 1)
+    await expect(page.locator('[data-testid=esde-system][data-platform=nes]')).toBeFocused()
+    await pressPad(page, 0)
+    await expect(page).toHaveURL(filtered)
+    await selected(first.id)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByTestId('esde-find').tap()
+    await expect(input).toHaveValue('Palette-0')
+    await favorites.tap()
+    await expect(favorites).toHaveAttribute('aria-pressed', 'true')
+    await page.getByTestId('esde-find-apply').tap()
+    await expect(page.getByText('No games match this filter.')).toBeVisible()
+    await expect(page.getByTestId('esde-clear')).toBeFocused()
+    expect(new URL(page.url()).searchParams.get('favorite')).toBe('1')
+    await pressPad(page, 0)
+    await selected(start.id)
+    await expect(page).toHaveURL('library/platform/nes?sort=name')
+    await pressPad(page, 8)
+    await expect(input).toBeFocused()
+    await pressPad(page, 1)
+    await expect(page.getByTestId('esde-find-dialog')).toHaveCount(0)
+    await selected(start.id)
+  })
+
+  test('Nintendo confirm enters once; remapped buttons work in Find and launch recovery', async ({ page }) => {
+    const [game] = (await paletteShelf(page, 1)).values()
+    const data = { ui: { platforms: ['nes', 'gamegear', 'sega32x'] } }
+    await expect(await page.request.post('api/v1/preference', { data })).toBeOK()
+    await page.route(filePath(game.fileId), route => route.fulfill({ status: 503 }))
+    await page.goto('library')
+    await page.getByTestId('esde-toggle').click()
+    const selected = page.locator('[data-testid=esde-system][aria-current=true]')
+    for (const platform of ['gamegear', 'sega32x']) {
+      await page.locator(`[data-testid=esde-system][data-platform=${platform}]`).focus()
+      await expect(selected).toHaveAttribute('data-platform', platform)
+      await expect(page.locator('.esde-caption p').first()).toContainText('Sega')
+    }
+    await page.locator('[data-testid=esde-system][data-platform=nes]').focus()
+    await expect(selected).toHaveAttribute('data-platform', 'nes')
+    const row = page.locator('[data-testid=esde-game][aria-current=true]')
+    await pressPad(page, nintendoPad.confirm, 'down')
+    await expect(row).toBeFocused()
+    await page.evaluate(() => new Promise<number>(resolve => requestAnimationFrame(resolve)))
+    await pressPad(page, nintendoPad.confirm, 'up')
+    await expect(page.getByTestId('esde-player')).toHaveCount(0)
+
+    const inputSettings = { input: { gamepadMappings: remappedPad } }
+    await expect(await page.request.post('api/v1/preference', { data: inputSettings })).toBeOK()
+    await page.reload()
+    await expect(row).toBeFocused()
+    await expect(page.locator('.esde-hints kbd').first()).toHaveAttribute('data-button', '3')
+    const input = page.getByTestId('esde-find-input')
+    await pressPad(page, 10)
+    await expect(input).toBeFocused()
+    await input.fill('Palette-0')
+    await pressPad(page, 3)
+    await expect(page).toHaveURL('library/platform/nes?filter=Palette-0')
+    await expect(row).toHaveAttribute('data-rom-id', game.id)
+    await pressPad(page, 10)
+    await expect(input).toBeFocused()
+    await pressPad(page, 2)
+    await expect(row).toBeFocused()
+    await pressPad(page, 3)
+    await expect(page.getByTestId('esde-player').getByRole('alert')).toBeVisible()
+    await pressPad(page, 2)
+    await expect(row).toHaveAttribute('data-rom-id', game.id)
+    await expect(row).toBeFocused()
+  })
+})
+
 async function confirmFromPad(page: Page) {
   await page.evaluate(installPad)
-  await pressPad(page, 0, 'down')
+  await pressPad(page, nintendoPad.confirm, 'down')
   await page.evaluate(async () => {
     // Disconnect after ES-DE polls once. Nostalgist's native GamepadEvent
     // constructor requires an actual browser Gamepad at boot.
