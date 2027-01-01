@@ -14,6 +14,8 @@ import { useGamepads } from '../hooks/use-gamepads.ts'
 import type { GameView } from './browse-state.ts'
 import { BrowseToggle } from './browse-toggle.tsx'
 import { FindGames } from './find-games.tsx'
+import type { SearchPosition } from './game-launch.ts'
+import { LibrarySearch } from './library-search.tsx'
 import { PlayerScreen } from './player-screen.tsx'
 import { EsdeTheme, ThemeButton, ThemeLayers } from './theme.tsx'
 import { EsdeTools } from './tools.tsx'
@@ -35,18 +37,21 @@ interface BrowseLayoutProps {
   pagination?: RomsPagination
   platform?: PlatformName
   rom?: Rom
+  searchReturn?: SearchPosition
   title: string
   total: number
   view: 'system' | GameView
 }
 
-export function BrowseLayout({ children, current, game, pagination, platform, rom, title, total, view }: Readonly<BrowseLayoutProps>) {
+export function BrowseLayout({
+  children, current, game, pagination, platform, rom, searchReturn, title, total, view,
+}: Readonly<BrowseLayoutProps>) {
   const { t } = useTranslation()
   const { gamepad } = useGamepads()
   const [settingsOpen, setSettingsOpen] = useSettingsDialogOpen()
   const carousel = view === 'system'
   const { back, buttons, cancelKey, changePage, changeView, confirmButtonStyle, find, move, opening, root, setFind } = useBrowseInput(
-    view, carousel ? platform : rom?.id, pagination, game,
+    view, carousel ? platform : rom?.id, pagination, game, searchReturn,
   )
   const labels = {
     basic: t('esde.browse.basic', 'Basic'),
@@ -95,22 +100,20 @@ export function BrowseLayout({ children, current, game, pagination, platform, ro
               >
                 <Settings20Regular aria-hidden />
               </Button>
-              {game ? (
-                <Button
-                  aria-haspopup='dialog'
-                  aria-keyshortcuts='/'
-                  aria-label={t('esde.browse.find')}
-                  className='esde-find'
-                  data-filtered={Boolean(game.favorite || game.filter) || undefined}
-                  data-testid='esde-find'
-                  icon={<Search20Regular aria-hidden />}
-                  onClick={() => setFind('filter')}
-                  variant='soft'
-                >
-                  {t('esde.browse.find')}
-                  {hint('find')}
-                </Button>
-              ) : null}
+              <Button
+                aria-haspopup='dialog'
+                aria-keyshortcuts='/'
+                aria-label={t('esde.browse.find')}
+                className='esde-find'
+                data-filtered={Boolean(game?.favorite || game?.filter) || undefined}
+                data-testid='esde-find'
+                icon={<Search20Regular aria-hidden />}
+                onClick={() => setFind('filter')}
+                variant='soft'
+              >
+                {t('esde.browse.find')}
+                {hint('find')}
+              </Button>
               <span className='esde-exit'>
                 <BrowseToggle />
               </span>
@@ -199,12 +202,25 @@ export function BrowseLayout({ children, current, game, pagination, platform, ro
           </footer>
         </main>
       </EsdeTheme>
-      {find && game && pagination && platform ? (
+      {find && carousel && !opening ? (
+        <LibrarySearch
+          close={() => setFind(undefined)}
+          hint={hint}
+          onLaunch={setFind}
+          restore={typeof find === 'object' ? find : undefined}
+        />
+      ) : null}
+      {typeof find === 'string' && game && pagination && platform ? (
         <FindGames close={() => setFind(undefined)} field={find} game={game} hint={hint} pagination={pagination} platform={platform} />
       ) : null}
       <SettingsDialog esde onOpenChange={setSettingsOpen} open={settingsOpen} />
       {opening ? (
-        <PlayerScreen back={back} cancelKey={cancelKey} name={rom?.gameName || rom?.fileName} romId={opening.romId} />
+        <PlayerScreen
+          back={back}
+          cancelKey={cancelKey}
+          name={opening.view === 'system' ? opening.title : rom?.gameName || rom?.fileName}
+          romId={opening.romId}
+        />
       ) : (
         <PendingMask />
       )}

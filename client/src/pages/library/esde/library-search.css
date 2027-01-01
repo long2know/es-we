@@ -1,0 +1,152 @@
+.fui-DialogSurface.esde-search-dialog {
+  display: grid;
+  grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: 0.85rem;
+  height: min(42rem, 100dvh - 2rem);
+}
+
+.esde-search-dialog button:focus {
+  outline-color: var(--colorStrokeFocus2);
+}
+
+.esde-search-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.5rem;
+}
+
+.esde-search-controls input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.esde-search-controls .fui-Button, .esde-search-footer nav .fui-Button {
+  min-width: 2.5rem;
+  padding-inline: 0.4rem;
+  gap: 0.25rem;
+}
+
+.esde-search-results, .esde-search-keys {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.4rem;
+  scroll-padding: 0.4rem;
+  scrollbar-width: thin;
+}
+
+.esde-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.esde-search-results > :only-child:not(button) {
+  margin: auto;
+  text-align: center;
+}
+
+.esde-search-result, .esde-search-keys button {
+  display: flex;
+  align-items: center;
+  flex: none;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.6rem;
+  font-size: 1rem;
+  color: var(--colorNeutralForeground1);
+  background: var(--colorNeutralBackground1);
+  cursor: pointer;
+}
+
+.esde-search-result {
+  gap: 0.65rem;
+  padding: 0.55rem 0.75rem;
+  text-align: start;
+  line-height: 1.3;
+}
+
+.esde-search-result > span {
+  flex: 1;
+}
+
+.esde-search-result > span > span {
+  color: var(--colorNeutralForeground2);
+}
+
+.esde-search-result > svg {
+  color: var(--colorBrandForeground1);
+}
+
+.esde-search-result:hover, .esde-search-keys button:hover {
+  background: var(--colorNeutralBackground1Hover);
+}
+
+.esde-search-result[aria-current='true'], .esde-search-keys button:focus, .esde-search-keys button[data-key='done'] {
+  background: var(--colorBrandBackground2);
+  border-color: var(--colorBrandStroke1);
+}
+
+.esde-search-keys {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  grid-auto-rows: minmax(2.25rem, 4rem);
+  align-content: safe center;
+  gap: 0.4rem;
+}
+
+.esde-search-keys button {
+  justify-content: center;
+  font-weight: 600;
+}
+
+.esde-search-footer, .esde-search-footer nav {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.esde-search-footer {
+  justify-content: space-between;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--colorNeutralStroke2);
+}
+
+.esde-search-footer > :last-child {
+  margin-inline-start: auto;
+}
+
+.esde-search-footer nav + .esde-search-play {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 550px) {
+  .esde-search-keys {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+
+  .esde-search-footer nav kbd, .esde-search-footer nav + .esde-search-play {
+    display: none;
+  }
+
+  .esde-search-footer, .esde-search-footer nav {
+    gap: 0.35rem;
+  }
+}
+
+@media (max-width: 425px) {
+  .esde-search-keys {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@media (max-height: 580px), (max-width: 380px) {
+  .fui-DialogSurface.esde-search-dialog {
+    gap: 0.5rem;
+    padding: 1rem;
+  }
+
+  .esde-search-footer {
+    padding-top: 0.4rem;
+  }
+}

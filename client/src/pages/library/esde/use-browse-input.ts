@@ -5,7 +5,7 @@ import { routes } from '#@/pages/routes.ts'
 import { useEmulatorLaunched, useSettingsDialogOpen, useSpatialNavigationPaused } from '../atoms.ts'
 import { getKeyNameFromCode } from '../utils/keyboard.ts'
 import { gameViews, useBrowseMode, type GameView } from './browse-state.ts'
-import { cancelGameLaunch, getOpeningGame } from './game-launch.ts'
+import { cancelGameLaunch, getOpeningGame, type SearchPosition } from './game-launch.ts'
 import { isDirection, useEsdeGamepad, type BrowseAction } from './use-esde-gamepad.ts'
 
 const keys: Record<string, BrowseAction> = {
@@ -52,15 +52,21 @@ export interface GameInput {
   search: (filter?: string, favorite?: boolean) => void
 }
 
-export function useBrowseInput(view: GameView | 'system', selection?: string, pagination?: RomsPagination, game?: GameInput) {
+export function useBrowseInput(
+  view: GameView | 'system',
+  selection?: string,
+  pagination?: RomsPagination,
+  game?: GameInput,
+  searchReturn?: SearchPosition,
+) {
   const root = useRef<HTMLElement>(null)
   const { switchTo } = useBrowseMode()
-  const [find, setFind] = useState<'filter' | 'page'>()
+  const [find, setFind] = useState<'filter' | 'page' | SearchPosition | undefined>(searchReturn)
   const detailsScroll = useRef<GameInput['restore']>(undefined)
   const location = useLocation()
   const navigate = useNavigate()
   const navigation = useNavigation()
-  const opening = game && getOpeningGame(navigation.location?.state?.esdePlay)
+  const opening = getOpeningGame(navigation.location?.state?.esdePlay)
   const [launched] = useEmulatorLaunched()
   const [paused] = useSpatialNavigationPaused()
   const [settingsOpen] = useSettingsDialogOpen()
@@ -213,7 +219,7 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
         back()
       }
     } else if (action === 'find') {
-      if (game) setFind('filter')
+      setFind('filter')
     } else if (action === 'details') {
       const id = (active instanceof HTMLElement ? active.dataset.romId : undefined) ?? selection
       if (game && id) game.inspect(id)

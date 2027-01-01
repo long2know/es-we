@@ -299,6 +299,122 @@ test.describe('ES-DE discovery', () => {
     await page.addInitScript(installPad)
   })
 
+  test('carousel Find distinguishes systems and restores a scrolled search after a failed launch', async ({ page }) => {
+    // Leave enough real matches to scroll on the second 20-game page.
+    const [nes] = (await paletteShelf(page, 28)).values()
+    const file = {
+      name: 'Palette-0.gb', mimeType: 'application/octet-stream', buffer: Buffer.from('Synthetic index-only marker'),
+    }
+    const upload = await page.request.post('api/v1/roms', { multipart: { platform: 'gb', file } })
+    await expect(upload).toBeOK()
+    const gb: Rom = await upload.json()
+    const data = { ui: { platforms: ['nes', 'gb', 'snes'] }, input: { gamepadMappings: remappedPad } }
+    await expect(await page.request.post('api/v1/preference', { data })).toBeOK()
+    await page.goto('library')
+    await page.getByTestId('esde-toggle').click()
+    await page.setViewportSize({ width: 844, height: 390 })
+    const original = page.locator('[data-testid=esde-system][data-platform=snes]')
+    await original.focus()
+    await expect(original).toHaveAttribute('aria-current', 'true')
+    const dialog = page.getByTestId('esde-search-dialog')
+    const input = dialog.getByTestId('esde-search-input')
+    const rows = dialog.getByTestId('esde-search-result')
+    const counter = dialog.getByTestId('esde-search-page')
+    const scroll = () => dialog.getByTestId('esde-search-results').evaluate(node => node.scrollTop)
+
+    await test.step('Mapped Select opens Find and the on-screen keys without a hardware keyboard', async () => {
+      await pressPad(page, 10)
+      await expect(input).toBeFocused()
+      await pressPad(page, 3)
+      const keys = dialog.getByTestId('esde-search-key')
+      await expect(keys.first()).toBeFocused()
+      await pressPad(page, 15)
+      await expect(keys.nth(1)).toBeFocused()
+      await pressPad(page, 3)
+      await expect(input).toHaveValue('B')
+      await pressPad(page, 2)
+      await expect(dialog.getByTestId('esde-search-keys')).toBeHidden()
+      await expect(dialog).toBeVisible()
+      await pressPad(page, 2)
+      await expect(original).toBeFocused()
+    })
+
+    await page.getByTestId('esde-find').tap()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveAccessibleName('Search all systems')
+    await input.fill('Palette-0')
+    for (const [game, platform, label] of [[nes, 'nes', 'NES'], [gb, 'gb', 'Game Boy']] as const) {
+      const copy = dialog.locator(`[data-testid=esde-search-result][data-rom-id="${game.id}"]`)
+      await expect(copy).toHaveAttribute('data-platform', platform)
+      await expect(copy.getByText('Palette-0', { exact: true })).toBeVisible()
+      await expect(copy.getByText(label, { exact: true })).toBeVisible()
+      await expect(copy).toHaveAccessibleName(`Palette-0 · ${label} · Play`)
+    }
+
+    const search = '/api/v1/roms/search'
+    await page.route(
+      url => url.pathname.endsWith(search) && url.searchParams.get('query') === 'Palette',
+      route => route.fulfill({ status: 503 }),
+      { times: 1 },
+    )
+    await input.fill('Palette')
+    await expect(dialog.getByTestId('esde-search-error')).toBeVisible()
+    await expect(dialog.getByTestId('esde-search-error')).toHaveText('Search failed. Try again.')
+    await expect(rows).toHaveCount(0)
+    await dialog.getByTestId('esde-search-retry').tap()
+    await expect(rows).toHaveCount(20)
+    await input.press('ArrowDown')
+    await expect(rows.first()).toBeFocused()
+
+    const [response] = await Promise.all([
+      page.waitForResponse(item => {
+        const url = new URL(item.url())
+        return url.pathname.endsWith(search) && url.searchParams.get('page') === '2'
+      }),
+      pressPad(page, 5),
+    ])
+    const params = new URL(response.url()).searchParams
+    expect(params.has('platform')).toBe(false)
+    expect(params.get('page_size')).toBe('20')
+    const second: RomPage = await response.json()
+    expect(second.pagination).toMatchObject({ current: 2, total: 29 })
+    await expect(counter).toHaveText('2 / 2')
+    await expect(rows).toHaveCount(9)
+    await expect(rows.first()).toBeFocused()
+    const target = second.roms.at(-2)!
+    const selected = dialog.locator('[data-testid=esde-search-result][aria-current=true]')
+    for (let i = 1; i < second.roms.length - 1; i++) await page.keyboard.press('ArrowDown')
+    await expect(selected).toHaveAttribute('data-rom-id', target.id)
+    await expect(selected).toBeFocused()
+    await expect(selected).toBeInViewport()
+    const offset = await scroll()
+    expect(offset).toBeGreaterThan(0)
+
+    await page.route(filePath(target.fileId), route => route.fulfill({ status: 503 }))
+    await pressPad(page, 3)
+    const player = page.getByTestId('esde-player')
+    await expect(page).toHaveURL(`library/platform/${target.platform}/rom/${target.fileName}?rom_id=${target.id}`)
+    await expect(player).toHaveAttribute('data-rom-id', target.id)
+    await expect(player.getByRole('alert')).toBeVisible()
+    await pressPad(page, 2)
+    await expect(page).toHaveURL('library')
+    await expect(input).toHaveValue('Palette')
+    await expect(counter).toHaveText('2 / 2')
+    await expect(rows).toHaveCount(9)
+    await expect(selected).toHaveAttribute('data-rom-id', target.id)
+    await expect(selected).toBeFocused()
+    await expect(selected).toBeInViewport()
+    await expect.poll(scroll).toBe(offset)
+    expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain('Palette')
+    await pressPad(page, 2)
+    await expect(dialog).not.toBeAttached()
+    await expect(original).toBeFocused()
+    await expect(original).toHaveAttribute('aria-current', 'true')
+    const launches = await page.request.get('api/v1/launch_records')
+    await expect(launches).toBeOK()
+    expect(await launches.json()).toMatchObject({ roms: [] })
+  })
+
   test('jump across pages and find an off-page game with keyboard, Xbox controls and touch', async ({ page }) => {
     await expect(await page.request.post('api/v1/preference', { data: { input: { confirmButtonStyle: 'xbox' } } })).toBeOK()
     const { first, last, start, secondPage } = await pagedShelf(page)

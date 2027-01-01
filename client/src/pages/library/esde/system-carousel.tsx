@@ -9,6 +9,8 @@ import { useMountedLibrary } from '../hooks/use-mounted-library.ts'
 import { useNavigationLinks } from '../hooks/use-navigation-links.ts'
 import { BrowseLayout } from './browse-layout.tsx'
 import { useBrowsePosition } from './browse-position.ts'
+import { useBrowseKey } from './browse-state.ts'
+import { useSearchReturn } from './game-launch.ts'
 
 function selectCenteredSystem({ currentTarget: rail }: UIEvent<HTMLDivElement>) {
   if (!rail.contains(document.activeElement) && document.activeElement !== document.body) {
@@ -34,6 +36,8 @@ export function SystemCarousel() {
   const { data, hideEmpty } = useMountedLibrary()
   const { groups } = useNavigationLinks()
   const { position, remember } = useBrowsePosition()
+  const account = useBrowseKey()
+  const searchReturn = useSearchReturn(account)
   const scrollingByGesture = useRef(false)
   const systems = groups.flatMap(({ links }) =>
     links.flatMap(({ name, text, iconUrl, to }) => isPlatformName(name) ? [{ name, text, iconUrl, to }] : []),
@@ -64,7 +68,9 @@ export function SystemCarousel() {
   return (
     <BrowseLayout
       current={selected ? index + 1 : 0}
+      key={account}
       platform={selected?.name}
+      searchReturn={searchReturn}
       title={t('esde.browse.systems', 'Systems')}
       total={systems.length}
       view='system'

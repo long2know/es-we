@@ -197,6 +197,44 @@ test('offline setup, write-only credentials and admin guards @provision', async 
   for (const control of [scan, cancel, interval, save, stop]) await expect(control).toHaveCount(0)
 })
 
+test('carousel Recent is private even when both accounts can find the same mounted game @provision', async ({ page }) => {
+  const dialog = page.getByTestId('esde-search-dialog')
+  const input = dialog.getByTestId('esde-search-input')
+  const rows = dialog.getByTestId('esde-search-result')
+  const status = dialog.getByTestId('esde-search-status')
+  async function openRecent(count: number) {
+    await page.goto('library')
+    await page.getByTestId('esde-toggle').click()
+    await expect(page.locator('[data-testid=esde-system][aria-current=true]')).toBeFocused()
+    await page.keyboard.press('/')
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('')
+    await expect(status).toHaveText(`Recent · ${count}`)
+  }
+
+  await account(page.request, 'login', 'Reader')
+  const shared = await getGame(page.request)
+  await json(await page.request.post('api/v1/launch_records', { form: { core: 'fceumm', rom: shared.id } }))
+  await openRecent(1)
+  await expect(rows).toHaveAttribute('data-rom-id', shared.id)
+  await expect(rows).toContainText('Amber Station')
+
+  await page.context().clearCookies()
+  await account(page.request, 'login')
+  await openRecent(0)
+  await expect(dialog.getByTestId('esde-search-empty')).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  await input.fill('Amber')
+  await expect(rows).toHaveAttribute('data-rom-id', shared.id)
+  await input.fill('ZXQ991')
+  await expect(dialog.getByTestId('esde-search-empty')).toHaveText('No games found. Try another search.')
+  await expect(rows).toHaveCount(0)
+  await dialog.getByTestId('esde-search-clear').click()
+  await expect(status).toHaveText('Recent · 0')
+  await expect(dialog.getByTestId('esde-search-empty')).toBeVisible()
+  await expect(rows).toHaveCount(0)
+})
+
 test('an admin can turn off a persisted schedule and cancel a running scan after restart @scrape', async ({ page }) => {
   await account(page.request, 'login')
   await indexed(page.request, true, recurring)
