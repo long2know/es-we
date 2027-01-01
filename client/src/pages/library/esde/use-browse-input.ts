@@ -6,6 +6,7 @@ import { useEmulatorLaunched, useSettingsDialogOpen, useSpatialNavigationPaused 
 import { useInputMapping } from '../hooks/use-input-mapping.ts'
 import { getKeyNameFromCode } from '../utils/keyboard.ts'
 import { gameViews, useBrowseMode, type GameView } from './browse-state.ts'
+import { cancelGameLaunch, getOpeningGame } from './game-launch.ts'
 import { useEsdeGamepad, type BrowseAction } from './use-esde-gamepad.ts'
 
 const keys: Record<string, BrowseAction> = {
@@ -41,13 +42,19 @@ function showChoice(element: HTMLElement | null | undefined, carousel: boolean) 
   }
 }
 
-export function useBrowseInput(view: GameView | 'system', selection?: string, pagination?: RomsPagination) {
+export interface GameInput {
+  activate: (romId: string) => void
+  restore?: { left: number; top: number }
+}
+
+export function useBrowseInput(view: GameView | 'system', selection?: string, pagination?: RomsPagination, game?: GameInput) {
   const root = useRef<HTMLElement>(null)
   const { switchTo } = useBrowseMode()
   const { keyboard, confirmKey, cancelKey } = useInputMapping()
   const location = useLocation()
   const navigate = useNavigate()
   const navigation = useNavigation()
+  const opening = game && getOpeningGame(navigation.location?.state?.esdePlay)
   const [launched] = useEmulatorLaunched()
   const [paused] = useSpatialNavigationPaused()
   const [settingsOpen] = useSettingsDialogOpen()
@@ -60,8 +67,12 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
 
   useLayoutEffect(() => {
     const choice = selected()
+    const restore = game?.restore
     if (!hasOverlay()) {
-      if (choice) {
+      if (choice?.parentElement && restore) {
+        choice.focus({ preventScroll: true })
+        choice.parentElement.scrollTo({ left: restore.left, top: restore.top, behavior: 'instant' })
+      } else if (choice) {
         showChoice(choice, carousel)
       } else {
         root.current?.querySelector<HTMLButtonElement>('.esde-exit button')?.focus({ preventScroll: true })
@@ -72,14 +83,22 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
     }
     // Rotation, theme changes and grid reflow can move the focused item outside the viewport.
     // Scroll the choice back into view without reclaiming focus from a dialog or toolbar.
-    const observer = new ResizeObserver(() => revealChoice(choice, carousel))
+    let restoring = Boolean(restore)
+    const observer = new ResizeObserver(() => {
+      if (!restoring) revealChoice(choice, carousel)
+      restoring = false
+    })
     observer.observe(choice.parentElement)
     observer.observe(choice)
     return () => observer.disconnect()
   }, [carousel, location.key, selection, view])
 
   function back() {
-    if (carousel) {
+    if (opening) {
+      // Before the ROM loader commits we are still on the list's history entry.
+      cancelGameLaunch()
+      void navigate(location, { preventScrollReset: true, replace: true, state: location.state })
+    } else if (carousel) {
       switchTo('classic')
     } else {
       void navigate(routes.libraryHome)
@@ -152,7 +171,11 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
     const inMenu = menu?.contains(active)
     if (action === 'confirm') {
       const target = active instanceof HTMLElement && active.matches('a, button') ? active : selected()
-      target?.click()
+      if (game && target?.dataset.romId) {
+        game.activate(target.dataset.romId)
+      } else {
+        target?.click()
+      }
     } else if (action === 'back') {
       if (inMenu && selected()) {
         showChoice(selected(), carousel)
@@ -205,5 +228,5 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
     return () => controller.abort()
   }, [])
 
-  return { back, changePage, changeView, move, root }
+  return { back, cancelKey, changePage, changeView, move, opening, root }
 }

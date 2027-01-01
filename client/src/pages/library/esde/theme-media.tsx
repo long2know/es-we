@@ -1,8 +1,9 @@
 import { type CSSProperties, useId, useState } from 'react'
 import type { Rom } from '#@/api/models.ts'
 import { getEsdeCoverFileIds } from '#@/utils/client/mounted-cover.ts'
-import { isVideoFile } from '../platform/rom/components/game-media-dialog/utils.ts'
 import { getFileUrl } from '../utils/file.ts'
+import { BrowseArtwork } from './browse-artwork.tsx'
+import { gameClip, PreviewMedia } from './preview-media.tsx'
 import type { ThemeElement } from './theme-converter.ts'
 import { useRoomTheme } from './theme-state.ts'
 
@@ -25,27 +26,52 @@ function gameImage(rom: Rom, imageType: string) {
   }
 }
 
+function layerMedia(element: ThemeElement, { resource, system, rom }: ReturnType<typeof useRoomTheme>) {
+  const { name, path } = element
+  const isVideo = element.kind === 'video'
+  const imageType = element.imageType ?? (name === 'md_image' ? 'image' : '')
+  const image = (imageType && rom && gameImage(rom, imageType)) || (!isVideo && resource(path, system, 'image')) ||
+    resource(isVideo ? element.defaultImage : element.default, system, 'image')
+  const clip = isVideo && !path && rom && gameClip(rom)
+  const video = isVideo && !clip && (resource(path, system, 'video') || resource(element.default, system, 'video'))
+  const preview = isVideo && !path && !video && rom
+  const ownsArtwork = Boolean(preview || video || (image && (imageType || isVideo)))
+  return { image, imageType, ownsArtwork, preview, video }
+}
+
+export function useThemeArtwork() {
+  const theme = useRoomTheme()
+  return theme.elements.some((element) => {
+    if (element.visible === false || element.opacity === 0 || (element.kind !== 'image' && element.kind !== 'video')) {
+      return false
+    }
+    return layerMedia(element, theme).ownsArtwork
+  })
+}
+
 interface MediaProps {
   element: ThemeElement
   style: CSSProperties
 }
 
 export function ThemeMedia({ element, style }: Readonly<MediaProps>) {
-  const { resource, system, rom } = useRoomTheme()
+  const theme = useRoomTheme()
   const [failedVideo, setFailedVideo] = useState<string>()
   const [failedImage, setFailedImage] = useState<string>()
   const filter = useId()
   const { color, name, path } = element
   const isVideo = element.kind === 'video'
-  const imageType = element.imageType ?? (name === 'md_image' ? 'image' : '')
-  const clip = isVideo && !path && (rom?.mountedSource?.esde?.media?.find(({ kind }) => kind === 'videos')?.fileId ||
-    rom?.gameThumbnailFileIds?.split(',').find(isVideoFile))
-  const video = isVideo && (resource(path, system, 'video') || (clip && getFileUrl(clip)) ||
-    resource(element.default, system, 'video'))
-  const image = (imageType && rom && gameImage(rom, imageType)) || (!isVideo && resource(path, system, 'image')) ||
-    resource(isVideo ? element.defaultImage : element.default, system, 'image')
+  const { image, imageType, ownsArtwork, preview, video } = layerMedia(element, theme)
   const playing = video && failedVideo !== video
-  if (!playing && (!image || failedImage === image)) {
+  const missing = !playing && (!image || failedImage === image)
+  const artwork = preview || (ownsArtwork && missing && theme.rom)
+  if (preview) {
+    const primary = theme.elements.find((item) =>
+      item.kind === 'video' && !item.path && item.visible !== false && item.opacity !== 0,
+    )
+    if (primary !== element) return null
+  }
+  if (!artwork && missing) {
     if (path || imageType || isVideo || !color) return null
     return <div aria-hidden className='esde-layer' data-esde-element={name} style={{ ...style, backgroundColor: color }} />
   }
@@ -75,7 +101,19 @@ export function ThemeMedia({ element, style }: Readonly<MediaProps>) {
           </filter>
         </svg>
       ) : null}
-      {video && playing ? (
+      {artwork ? (
+        <div
+          {...props}
+          className='esde-layer esde-artwork'
+          style={{ ...props.style, objectFit: style.objectFit === 'cover' ? 'cover' : 'contain' }}
+        >
+          {preview ? (
+            <PreviewMedia key={preview.id} rom={preview} themed themeImage={image} />
+          ) : (
+            <BrowseArtwork eager rom={artwork} />
+          )}
+        </div>
+      ) : video && playing ? (
         <video {...props} autoPlay loop muted onError={() => setFailedVideo(video)} playsInline poster={image} src={video} />
       ) : (
         <img {...props} alt='' draggable={false} onError={() => setFailedImage(image)} src={image} />

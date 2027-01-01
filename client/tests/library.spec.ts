@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type APIRequestContext, type Page, type Response as BrowserResponse } from '@playwright/test'
+import { installPad, pressPad } from './esde/gamepad.ts'
 import { backdrop, createPaletteCartridge } from './nes.ts'
 
 interface Account {
@@ -22,8 +23,8 @@ test.beforeEach(({ baseURL }) => {
   }
 })
 
-async function postFromPage(page: Page, endpoint: string, action: () => Promise<void>) {
-  const [response] = await Promise.all([page.waitForResponse(`api/v1/${endpoint}`, { timeout: 30_000 }), action()])
+async function postFromPage(page: Page, endpoint: string, action: () => Promise<void>, timeout = 30_000) {
+  const [response] = await Promise.all([page.waitForResponse(`api/v1/${endpoint}`, { timeout }), action()])
   expect(response.request().method()).toBe('POST')
   expect(response.status(), `POST ${endpoint}`).toBe(200)
   return response
@@ -131,9 +132,17 @@ async function launch(page: Page, rom: Rom, name: 'Start' | 'Continue') {
   const button = page.getByRole('button', { name: name === 'Start' ? /^Start$/u : /^Continue\b/u })
   await expect(button).toBeEnabled({ timeout: coreTimeout })
   const response = await postFromPage(page, 'launch_records', () => button.click())
+  await verifyLaunch(response, rom)
+}
+
+async function verifyLaunch(response: BrowserResponse, rom: Rom) {
   const request = response.request()
   const form = await new Response(request.postData(), { headers: request.headers() }).formData()
   expect(Object.fromEntries(form)).toMatchObject({ core: 'fceumm', rom: rom.id })
+}
+
+function pauseButton(page: Page, name: 'Resume' | 'Save & Exit' | 'Exit') {
+  return page.locator('.game-overlay').getByRole('button', { name, exact: true })
 }
 
 test('FCEUmm plays an uploaded cartridge and restores the saved machine in a new browser context', async ({
@@ -166,10 +175,8 @@ test('FCEUmm plays an uploaded cartridge and restores the saved machine in a new
 
   const saved = await test.step('Pause and persist a manual state with Save & Exit', async () => {
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('button', { exact: true, name: 'Resume' })).toBeVisible()
-    const response = await postFromPage(page, 'states', () =>
-      page.getByRole('button', { exact: true, name: 'Save & Exit' }).click(),
-    )
+    await expect(pauseButton(page, 'Resume')).toBeVisible()
+    const response = await postFromPage(page, 'states', () => pauseButton(page, 'Save & Exit').click())
     const state = await response.json()
     expect(state).toMatchObject({ core: 'fceumm', romId: rom.id, userId: rom.userId, type: 'manual' })
     await expect(page.locator('canvas#canvas')).not.toBeAttached()
@@ -215,12 +222,177 @@ test('FCEUmm plays an uploaded cartridge and restores the saved machine in a new
         await next.mouse.up()
       }
       await next.keyboard.press('Escape')
-      await next.getByRole('button', { exact: true, name: 'Exit' }).click()
+      await pauseButton(next, 'Exit').click()
       await expect(next.locator('canvas#canvas')).not.toBeAttached()
     })
   } finally {
     await fresh.close()
   }
+})
+
+async function paletteShelf(page: Page) {
+  const games = new Map<string, Rom>()
+  for (let i = 0; i < 12; i++) {
+    const buffer = createPaletteCartridge()
+    // Distinguish uploads in unused CHR space without changing the program.
+    buffer[buffer.length - 1] = i
+    const file = { name: `Palette-${i}.nes`, buffer, mimeType: 'application/octet-stream' }
+    const uploaded = await page.request.post('api/v1/roms', { multipart: { platform: 'nes', file } })
+    await expect(uploaded).toBeOK()
+    const rom: Rom = await uploaded.json()
+    games.set(rom.id, rom)
+  }
+  return games
+}
+
+async function confirmFromPad(page: Page) {
+  await page.evaluate(installPad)
+  await pressPad(page, 0, 'down')
+  await page.evaluate(async () => {
+    // Disconnect after ES-DE polls once. Nostalgist's native GamepadEvent
+    // constructor requires an actual browser Gamepad at boot.
+    await new Promise<number>(resolve => requestAnimationFrame(resolve))
+    Reflect.deleteProperty(navigator, 'getGamepads')
+  })
+}
+
+test.describe('ES-DE direct play', () => {
+  test.use({ hasTouch: true })
+
+  test('play once per input, resume a save and return to the highlighted game without Classic', async ({
+    baseURL,
+    page,
+    request,
+  }) => {
+    const origin = new URL(baseURL!).origin
+    await page.route(/^https?:\/\//u, route => {
+      const url = new URL(route.request().url())
+      const core = url.origin === 'https://cdn.jsdelivr.net' && url.pathname.endsWith('/fceumm_libretro.zip')
+      return url.origin === origin || core ? route.continue() : route.abort()
+    })
+    await newPlayer(page, request)
+    const games = await paletteShelf(page)
+    const shelf = 'library/platform/nes?filter=Palette&direction=desc&page=1'
+    await page.goto(shelf)
+    await page.getByTestId('esde-toggle').click()
+    const list = page.getByTestId('esde-gamelist')
+    const rows = page.getByTestId('esde-game')
+    const current = list.locator('[data-testid=esde-game][aria-current=true]')
+    const player = page.getByTestId('esde-player')
+    await expect(rows).toHaveCount(games.size)
+    await expect(rows.first()).toBeFocused()
+    await expect(page.locator('.esde-hints > span').first()).toHaveText('Enter Start')
+    for (const mode of ['video', 'grid', 'basic']) {
+      await page.keyboard.press('v')
+      await expect(list).toHaveAttribute('data-view', mode)
+    }
+    await page.keyboard.press('End')
+    await expect(rows.last()).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    const selected = rows.nth(games.size - 2)
+    await expect(selected).toBeFocused()
+    const rom = games.get((await selected.getAttribute('data-rom-id'))!)!
+    const other = games.get((await rows.last().getAttribute('data-rom-id'))!)!
+    const readScroll = () => list.locator('.esde-list').evaluate(node => node.scrollTop)
+    const scroll = await readScroll()
+    expect(scroll).toBeGreaterThan(0)
+
+    // A snapshot after boot misses a Classic page flashed during loading or exit.
+    const classic = await page.evaluateHandle(() => {
+      const seen: string[] = []
+      new MutationObserver(() => {
+        if (document.querySelector('.library-layout, .launch-button')) seen.push(location.href)
+      }).observe(document.body, { childList: true, subtree: true })
+      return seen
+    })
+    let launches = 0
+    const records = new URL('api/v1/launch_records', baseURL).href
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url() === records) launches++
+    })
+
+    async function play(game: Rom, activate: () => Promise<void>, color: 'red' | 'green', label: string) {
+      const response = await postFromPage(page, 'launch_records', async () => {
+        await activate()
+        await expect(page).toHaveURL(`library/platform/nes/rom/${game.fileName}?rom_id=${game.id}`)
+        await expect(player).toHaveAttribute('data-rom-id', game.id)
+      }, coreTimeout)
+      await verifyLaunch(response, game)
+      await expectFrame(page, color, label)
+      await expect(page.locator('canvas#canvas')).toHaveCount(1)
+    }
+
+    async function returned(game: Rom, count: number) {
+      await expect(page).toHaveURL(shelf)
+      await expect(page.locator('canvas#canvas')).not.toBeAttached()
+      await expect(player).not.toBeAttached()
+      await expect(list).toHaveAttribute('data-view', 'basic')
+      await expect(current).toHaveAttribute('data-rom-id', game.id)
+      await expect(current).toBeFocused()
+      await expect(current).toBeInViewport()
+      await expect.poll(readScroll).toBe(scroll)
+      expect(await classic.jsonValue(), 'No Classic page between ES-DE selection and return').toEqual([])
+      expect(launches).toBe(count)
+    }
+
+    const saved = await test.step('Enter boots directly; Save & Exit preserves green RAM and list position', async () => {
+      await play(rom, () => page.keyboard.press('Enter'), 'red', 'ESDE cold boot')
+      await page.keyboard.down('x')
+      try {
+        await expectFrame(page, 'green', 'ESDE keyboard A')
+      } finally {
+        await page.keyboard.up('x')
+      }
+      await page.keyboard.press('Escape')
+      const response = await postFromPage(page, 'states', () => pauseButton(page, 'Save & Exit').click())
+      const state = await response.json()
+      expect(state).toMatchObject({ core: 'fceumm', romId: rom.id, userId: rom.userId, type: 'manual' })
+      await returned(rom, 1)
+      return state
+    })
+
+    await test.step('Controller confirm resumes without a Continue click; Exit returns to the same row', async () => {
+      const [state] = await Promise.all([
+        page.waitForResponse(filePath(saved.fileId), { timeout: coreTimeout }),
+        play(rom, () => confirmFromPad(page), 'green', 'ESDE controller resume'),
+      ])
+      expect(state.ok()).toBe(true)
+      await page.keyboard.press('Escape')
+      await pauseButton(page, 'Exit').click()
+      await returned(rom, 2)
+      await page.keyboard.press('ArrowUp')
+      await expect(rows.nth(games.size - 3)).toHaveAttribute('aria-current', 'true')
+    })
+
+    await test.step('A failed click does not record a play; Retry boots the clicked cartridge', async () => {
+      const path = filePath(other.fileId)
+      await page.route(path, route => route.fulfill({ status: 503 }))
+      await rows.last().click()
+      await expect(player.getByRole('alert')).toBeVisible()
+      expect(launches).toBe(2)
+      await page.unroute(path)
+      await play(other, () => page.getByTestId('esde-player-retry').click(), 'red', 'ESDE retry')
+      await page.keyboard.press('Escape')
+      await pauseButton(page, 'Exit').click()
+      await returned(other, 3)
+    })
+
+    await test.step('Tap a different row; only the original activation launches', async () => {
+      await play(rom, () => selected.tap(), 'green', 'ESDE touch resume')
+      await page.goBack()
+      await returned(rom, 4)
+      const canonical = `library/platform/nes/rom/${rom.fileName}?rom_id=${rom.id}`
+      for (const navigate of [() => page.goForward(), () => page.reload(), () => page.goto(canonical)]) {
+        await navigate()
+        await expect(page).toHaveURL(canonical)
+        await expect(page.getByRole('button', { name: /^Continue\b/u })).toBeEnabled({ timeout: coreTimeout })
+        await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeEnabled()
+        await expect(player).not.toBeAttached()
+        await expect(page.locator('canvas#canvas')).not.toBeAttached()
+        expect(launches).toBe(4)
+      }
+    })
+  })
 })
 
 test('favorites and named collections retain the uploaded game after navigation and reload', async ({ page, request }) => {

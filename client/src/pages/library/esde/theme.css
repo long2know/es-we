@@ -76,13 +76,27 @@
   white-space: pre-line;
 }
 
-.esde-theme .esde-stage:has(> [data-esde-media]) .esde-artwork,
-.esde-theme .esde-stage:has(> [data-esde-field='name']) .esde-title,
-.esde-theme .esde-stage:has(> [data-esde-field='description']) .esde-description {
-  visibility: hidden;
+.esde-theme .esde-layer.esde-artwork {
+  aspect-ratio: 4 / 3;
 }
 
-.esde-theme .esde-stage:has(> [data-esde-media]):has(> [data-esde-field]) .esde-preview {
+.esde-theme .esde-layer.esde-artwork :is(.esde-image, .esde-video) {
+  object-fit: inherit;
+  object-position: inherit;
+}
+
+.esde-theme .esde-stage:has(> [data-esde-media]) .esde-preview {
+  border-color: transparent;
+  background: transparent;
+}
+
+.esde-theme .esde-stage:has(> [data-esde-field='name']) .esde-title,
+.esde-theme .esde-stage:has(> [data-esde-field='description']) .esde-description,
+.esde-theme .esde-stage:has(> [data-esde-field='developer']) [data-fact='developer'],
+.esde-theme .esde-stage:has(> [data-esde-field='publisher']) [data-fact='publisher'],
+.esde-theme .esde-stage:has(> [data-esde-field='genre']) [data-fact='genre'],
+.esde-theme .esde-stage:has(> [data-esde-field='players']) [data-fact='players'],
+.esde-theme .esde-stage:has(> :is([data-esde-field='releasedate'], [data-esde-field='releaseyear'])) [data-fact='releasedate'] {
   display: none;
 }
 

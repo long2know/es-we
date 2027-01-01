@@ -29,7 +29,7 @@ export function useGameOverlay() {
     setVisible(false)
     focus('canvas')
     await delay(100)
-    emulator?.resume()
+    if (emulator?.getStatus() === 'paused') emulator.resume()
   }
 
   async function toggle() {

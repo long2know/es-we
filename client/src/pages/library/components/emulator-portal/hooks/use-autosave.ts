@@ -20,6 +20,11 @@ export function useAutosave() {
   const intervalSeconds = preference.emulator.autoSaveInterval
   const isDisabled = intervalSeconds === 0 || isDemo
 
+  useEffect(() => () => {
+    if (timeoutRef.current) clearTimeout(timeoutRef.current)
+    timeoutRef.current = null
+  }, [])
+
   useEffect(() => {
     if (isDisabled) {
       if (timeoutRef.current) {

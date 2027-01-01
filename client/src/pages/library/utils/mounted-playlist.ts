@@ -42,6 +42,8 @@ function observeDisc(index: number, count: number, isSwitch: boolean): Observe {
 
 export async function prepareMountedPlaylist(options: Options, romId: string, playlist: MountedPlaylist) {
   const lifecycle = new AbortController()
+  options.signal?.throwIfAborted()
+  options.signal?.addEventListener('abort', () => lifecycle.abort(), { once: true })
   const count = playlist.discs.length
   const listeners = new Set<() => void>()
   let activeDisc: number | undefined

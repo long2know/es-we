@@ -30,7 +30,7 @@ export async function prepareDirectGame(
 ) {
   let digest: string | undefined
   if (candidate && globalThis.crypto?.subtle) {
-    const response = await fetch(candidate.fileContent, { cache: 'no-store' })
+    const response = await fetch(candidate.fileContent, { cache: 'no-store', signal: options.signal })
     if (!response.ok) {
       throw new Error('Could not read cartridge')
     }

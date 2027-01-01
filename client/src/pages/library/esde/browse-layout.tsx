@@ -13,14 +13,16 @@ import { PendingMask } from '../components/pending-mask.tsx'
 import { useGamepads } from '../hooks/use-gamepads.ts'
 import type { GameView } from './browse-state.ts'
 import { BrowseToggle } from './browse-toggle.tsx'
+import { PlayerScreen } from './player-screen.tsx'
 import { EsdeTheme, ThemeButton, ThemeLayers } from './theme.tsx'
 import { EsdeTools } from './tools.tsx'
-import { useBrowseInput } from './use-browse-input.ts'
+import { useBrowseInput, type GameInput } from './use-browse-input.ts'
 import './browse.css'
 
 interface BrowseLayoutProps {
   children: ReactNode
   current: number
+  game?: GameInput
   pagination?: RomsPagination
   platform?: PlatformName
   rom?: Rom
@@ -29,12 +31,14 @@ interface BrowseLayoutProps {
   view: 'system' | GameView
 }
 
-export function BrowseLayout({ children, current, pagination, platform, rom, title, total, view }: Readonly<BrowseLayoutProps>) {
+export function BrowseLayout({ children, current, game, pagination, platform, rom, title, total, view }: Readonly<BrowseLayoutProps>) {
   const { t } = useTranslation()
   const { connected } = useGamepads()
   const [settingsOpen, setSettingsOpen] = useSettingsDialogOpen()
   const carousel = view === 'system'
-  const { back, changePage, changeView, move, root } = useBrowseInput(view, carousel ? platform : rom?.id, pagination)
+  const { back, cancelKey, changePage, changeView, move, opening, root } = useBrowseInput(
+    view, carousel ? platform : rom?.id, pagination, game,
+  )
   const labels = {
     basic: t('esde.browse.basic', 'Basic'),
     detailed: t('esde.browse.detailed', 'Detailed'),
@@ -46,7 +50,7 @@ export function BrowseLayout({ children, current, pagination, platform, rom, tit
     <>
       <title>{`${title} - ${metadata.title}`}</title>
       <EsdeTheme rom={rom} system={platform ?? ''} view={view}>
-        <main className='esde-browse' data-view={view} ref={root}>
+        <main className='esde-browse' data-view={view} inert={Boolean(opening)} ref={root}>
           <header className='esde-header'>
             <div className='esde-heading'>
               {carousel ? (
@@ -108,7 +112,7 @@ export function BrowseLayout({ children, current, pagination, platform, rom, tit
               </Button>
             </div>
             <div className='esde-hints'>
-              <span><kbd>{connected ? 'A' : 'Enter'}</kbd> {t('common.confirm')}</span>
+              <span><kbd>{connected ? 'A' : 'Enter'}</kbd> {t(carousel ? 'common.confirm' : 'emulator.start')}</span>
               <span><kbd>{connected ? 'B' : 'Esc'}</kbd> {t('common.back')}</span>
               <span><kbd>{connected ? 'Start' : 'M'}</kbd> {t('common.menu')}</span>
             </div>
@@ -150,7 +154,11 @@ export function BrowseLayout({ children, current, pagination, platform, rom, tit
         </main>
       </EsdeTheme>
       <SettingsDialog esde onOpenChange={setSettingsOpen} open={settingsOpen} />
-      <PendingMask />
+      {opening ? (
+        <PlayerScreen back={back} cancelKey={cancelKey} name={rom?.gameName || rom?.fileName} romId={opening.romId} />
+      ) : (
+        <PendingMask />
+      )}
     </>
   )
 }
