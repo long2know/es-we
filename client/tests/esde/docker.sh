@@ -107,14 +107,14 @@ fi
 start() {
   local network=$1
   local settings=(
-    "EsWe__BaseUrl=$prefix" "EsWe__DataDirectory=$data" EsWe__SharedLibraryOnly=true
+    "EsWe__BaseUrl=$prefix" "EsWe__DataDirectory=$data" "EsWe__SharedLibraryOnly=${2:-true}"
     EsWe__EnableSharedRomLibrary=true "EsWe__SharedRomMetadataEnabled=$network"
     "EsWe__SharedRomDirectory=$paths/roms" "EsWe__SharedBiosDirectory=$paths/bios"
     "EsWe__EsdeGamelistsDirectory=$paths/gamelists" "EsWe__EsdeMediaDirectory=$paths/media"
     EsWe__MsleuthHost= EsWe__MsleuthFallbackHost= "SSL_CERT_FILE=$cert"
   )
   if [[ -n $published ]]; then
-    if [[ $ESWE_ESDE_LOCAL_ENV == 1 && $phase != provision ]]; then
+    if [[ $ESWE_ESDE_LOCAL_ENV == 1 && $phase != provision && $phase != systems ]]; then
       settings+=(EsWe__ScreenScraperDevId=fixture-only-dev EsWe__ScreenScraperDevPassword=fixture-only-dev-password
         EsWe__ScreenScraperUser=fixture-only-user EsWe__ScreenScraperPassword=fixture-only-user-password
         EsWe__TheGamesDbApiKey=fixture-only-games-db)
@@ -174,11 +174,15 @@ stop() {
   diff -u "$root/before" "$root/after"
 }
 
-for prefix in / /games/es-we; do
-  host_data="$root/data-${prefix##*/}"
+fresh_data() {
+  host_data="$root/$1-${prefix##*/}"
   mkdir "$host_data"
   data=/app/data
   if [[ -n $published ]]; then data="$host_data"; fi
+}
+
+for prefix in / /games/es-we; do
+  fresh_data data
   rm -f "$control/release"
   : > "$control/calls"
   # Start offline to persist automaticMetadata=false. Only explicit scrapes may
@@ -198,4 +202,22 @@ for prefix in / /games/es-we; do
       restart) diff -u "$root/online" "$control/calls" ;;
     esac
   done
+done
+
+# A separate catalog keeps the scrape fixture and its exact counts untouched.
+# Allow personal uploads here so mounted-only controls have a positive control.
+phase=systems
+source="$root/systems"
+if [[ -n $published ]]; then paths="$source"; fi
+mkdir "$source"
+node client/tests/esde/systems.ts "$source"
+snapshot > "$root/before"
+for prefix in / /games/es-we; do
+  fresh_data systems-data
+  start false false
+  echo "Mounted systems at $prefix"
+  (cd client && ESWE_TEST_URL="$url" ESWE_ESDE_SYSTEMS="$root" \
+    npm run test:e2e -- systems.spec.ts --output="$results/esde-${prefix##*/}-systems")
+  stop
+  diff -u "$root/online" "$control/calls"
 done

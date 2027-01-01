@@ -42,6 +42,7 @@ export interface PreparedEmulator {
 }
 
 type Playback = Pick<PreparedEmulator, 'emulator' | 'playlistPlayback'>
+type StartFailure = 'playlist' | 'platform'
 
 interface DirectSession {
   controller: AbortController
@@ -102,9 +103,9 @@ const EmulatorSessionContext = createContext<{
   direct?: DirectSession
   emulatorGamepadMapping: GamepadMapping
   mountedPbp?: MountedPbpPreparation
-  playlistStartFailed: boolean
+  startFailure?: StartFailure
   setActiveEmulator: Dispatch<SetStateAction<PreparedEmulator | null>>
-  setPlaylistStartFailed: (failed: boolean) => void
+  setStartFailure: (failure?: StartFailure) => void
 } | null>(null)
 
 interface EmulatorSessionProviderProps {
@@ -129,18 +130,18 @@ export function EmulatorSessionProvider({ children, onExit, startFresh = false }
   const gamepadMapping = useGamepadMapping()
   const [emulatorGamepadMapping] = useReducer((mapping: GamepadMapping) => mapping, gamepadMapping)
   const [activeEmulator, setActiveEmulator] = useState<PreparedEmulator | null>(null)
-  const [playlistStartFailed, setPlaylistStartFailed] = useState(false)
+  const [startFailure, setStartFailure] = useState<StartFailure>()
   const session = useMemo(
     () => ({
       activeEmulator,
       direct,
       emulatorGamepadMapping,
       mountedPbp,
-      playlistStartFailed,
+      startFailure,
       setActiveEmulator,
-      setPlaylistStartFailed,
+      setStartFailure,
     }),
-    [activeEmulator, direct, emulatorGamepadMapping, mountedPbp, playlistStartFailed],
+    [activeEmulator, direct, emulatorGamepadMapping, mountedPbp, startFailure],
   )
 
   if (onExit && !direct) return null

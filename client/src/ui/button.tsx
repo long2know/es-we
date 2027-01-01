@@ -15,6 +15,7 @@ import { Slot } from './slot.tsx'
 export interface ButtonProps extends ComponentProps<'button'> {
   asChild?: boolean
   color?: 'red'
+  disabledFocusable?: boolean
   icon?: ReactNode
   loading?: boolean
   radius?: 'small' | 'large' | 'full'

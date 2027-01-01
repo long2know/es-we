@@ -13,8 +13,8 @@ internal sealed partial class MountedLibrary
 
         if (source["path"]?.GetValue<string>() is not { } path) return false;
         var separator = path.IndexOf('/');
-        if (separator <= 0 || ResolvePlatform(path[..separator]) != rom.Platform ||
-            !IsRecognized(rom.Platform, Extension(path)) || FileId("roms", path) != rom.FileId ||
+        if (separator <= 0 || ResolveIndexedPlatform(path[..separator], rom.Platform) is not { } platform ||
+            !IsRecognized(platform, Extension(path)) || FileId("roms", path) != rom.FileId ||
             !Revision(source["revision"])) return false;
         return source["playlist"] == null || source["playlist"] is JsonObject playlist &&
             Revision(playlist["revision"]) &&

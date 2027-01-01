@@ -1,6 +1,7 @@
 import { delay } from 'es-toolkit'
 import { isMatch } from 'es-toolkit/compat'
 import { AnimatePresence, motion, type TargetAndTransition } from 'motion/react'
+import { useLayoutEffect } from 'react'
 import { useLaunchButton } from '../../atoms.ts'
 import { useEmulator } from './hooks/use-emulator.ts'
 
@@ -10,6 +11,9 @@ export function GameAnimatePresence() {
   const [launchButton] = useLaunchButton()
   const rect = launchButton?.getBoundingClientRect()
   const initialStyle = rect ? { height: rect.height, left: rect.left, top: rect.top, width: rect.width } : {}
+
+  // An unsuccessful start unmounts the portal without an exit animation.
+  useLayoutEffect(() => () => document.body.classList.remove('overflow-hidden'), [])
 
   async function handleAnimationComplete(definition: TargetAndTransition) {
     if (isMatch(definition, animateStyle) && emulator) {

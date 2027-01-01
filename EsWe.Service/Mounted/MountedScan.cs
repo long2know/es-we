@@ -54,14 +54,22 @@ internal sealed partial class MountedLibrary
             var platform = ResolvePlatform(relative[..relative.IndexOf('/')])!;
             var ext = Extension(relative);
             if (!GetFormat(platform, ext, out var reason)) continue;
+            var definition = PlatformRegistry.All[platform];
             using var stream = root.Open(relative);
             var stat = MountedFs.Stat(stream);
-            var source = NewSource(relative, stat.Revision, metadata);
+            var source = NewSource(relative, stat.Revision, definition.OptInMount ? "disabled" : metadata);
             if (platform == "psx" && ext.Equals(".pbp", StringComparison.OrdinalIgnoreCase))
             {
                 reason = MountedPbp.Inspect(stream, stat.Size, source);
                 if (MountedFs.Stat(stream) != stat)
                     throw new IOException("Mounted PlayStation PBP changed during scan; retry the scan");
+            }
+            else if (reason == null && definition.OptInMount && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!SinglePayloadZip(stream, stat.Size, definition))
+                    reason = "Use a safe ZIP containing one supported game, up to 100 MiB. Disc images, playlists and nested archives are not supported.";
+                if (MountedFs.Stat(stream) != stat)
+                    throw new IOException("Mounted ZIP changed during scan; retry the scan");
             }
             if (reason != null) source["unsupportedReason"] = reason;
             discovered.Add(FileId("roms", relative), new ScanItem(platform, source, stat.Size));
@@ -194,7 +202,8 @@ internal sealed partial class MountedLibrary
             var previous = ReadSource(rom);
             if (rom.Platform == item.Platform && ScannedFields.All(key => JsonNode.DeepEquals(previous[key], item.Source[key])))
                 continue;
-            var replaced = previous["revision"]?.GetValue<string>() != item.Revision;
+            var reclassified = rom.Platform == "pcengine" && LegacyPcEngineAlias(item.Platform);
+            var replaced = reclassified || previous["revision"]?.GetValue<string>() != item.Revision;
             var reset = replaced && previous["metadata"]?.GetValue<string>() != "manual";
             if (!reset)
             {

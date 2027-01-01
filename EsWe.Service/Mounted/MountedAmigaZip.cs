@@ -16,16 +16,20 @@ internal sealed partial class MountedLibrary
         var stat = MountedFs.Stat(stream);
         const string changed = "Mounted ZIP changed during scan; retry the scan";
         if (stat.Revision != revision) throw new IOException(changed);
-        var valid = stat.Size is > 0 and <= ArchiveByteLimit && SingleFloppy(stream, stat.Size);
+        var valid = SinglePayloadZip(stream, stat.Size);
         if (MountedFs.Stat(stream) != stat) throw new IOException(changed);
         return valid;
     }
 
-    private static bool SingleFloppy(FileStream stream, long size)
+    // The scanner checks the bounded directory only. Playback verifies the expanded payload and CRC.
+    private static bool SinglePayloadZip(FileStream stream, long size, PlatformDefinition? game = null)
     {
+        var archiveLimit = game == null ? ArchiveByteLimit : IdentificationLimit;
+        var payloadLimit = game == null ? FloppyByteLimit : IdentificationLimit;
         try
         {
-            if (!SafeCentralDirectory(stream, size)) return false;
+            if (size <= 0 || size > archiveLimit || !SafeCentralDirectory(stream, size, game == null ? 4096 : 256))
+                return false;
             using var zip = new ZipArchive(stream, ZipArchiveMode.Read, true, CodePagesEncodingProvider.Instance.GetEncoding(437));
             var entries = new HashSet<string>();
             var paths = new Dictionary<string, string>();
@@ -34,10 +38,13 @@ internal sealed partial class MountedLibrary
             foreach (var entry in zip.Entries)
             {
                 if (entry.IsEncrypted || (entry.ExternalAttributes >> 16 & 0xf000) == 0xa000 ||
-                    entry.Length < 0 || entry.Length > ArchiveByteLimit - expanded ||
+                    entry.Length < 0 || entry.Length > archiveLimit - expanded ||
                     entry.CompressedLength < 0 || entry.CompressedLength > size ||
                     entry.Length > 1000 * Math.Max(1, entry.CompressedLength)) return false;
                 expanded += entry.Length;
+                if (game != null && entry.FullName == "./" && entry.Length == 0) continue;
+                if (game != null && (entry.FullName.Contains('\\') || entry.FullName.StartsWith("././", StringComparison.Ordinal)))
+                    return false;
                 var name = entry.FullName.Replace('\\', '/');
                 while (name.StartsWith("./", StringComparison.Ordinal)) name = name[2..];
                 var directory = name.EndsWith('/') || (entry.ExternalAttributes & 0x10) != 0 ||
@@ -48,12 +55,14 @@ internal sealed partial class MountedLibrary
                 if (directory || Regex.IsMatch(name, @"(?:^|/)(?:\.|__MACOSX/)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                     continue;
                 var ext = Extension(name).ToLowerInvariant();
-                if (IsFloppyExtension(ext))
+                if (game == null ? IsFloppyExtension(ext) : ext != ".zip" && game.FileExtensions.Contains(ext))
                 {
-                    if (found || entry.Length is 0 or > FloppyByteLimit) return false;
+                    if (found || entry.Length == 0 || entry.Length > payloadLimit) return false;
                     found = true;
                 }
-                else if (IsAmigaArchiveMedia(ext) || ext == ".slave")
+                else if (IsAmigaArchiveMedia(ext) || ext == ".slave" ||
+                    game != null && (KnownRomExtensions.Contains(ext) || OptInMediaExtensions.Contains(ext) ||
+                        ext is ".gz" or ".gzip" or ".tar"))
                     return false;
             }
             return found;
@@ -86,8 +95,8 @@ internal sealed partial class MountedLibrary
     }
 
     // Bound allocation before ZipArchive materializes entries. The standard API
-    // doesn't expose compression methods; PUAE accepts only stored/deflated entries.
-    private static bool SafeCentralDirectory(FileStream stream, long size)
+    // doesn't expose compression methods; accept only stored/deflated entries.
+    private static bool SafeCentralDirectory(FileStream stream, long size, int maxEntries)
     {
         static ushort U16(ReadOnlySpan<byte> bytes, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(bytes[offset..]);
         static uint U32(ReadOnlySpan<byte> bytes, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]);
@@ -120,7 +129,7 @@ internal sealed partial class MountedLibrary
             position = I64(zip64, 48);
             limit = location;
         }
-        if (count is < 1 or > 4096 || length is < 46 or > 4 * 1024 * 1024 ||
+        if (count < 1 || count > maxEntries || length is < 46 or > 4 * 1024 * 1024 ||
             position < 0 || position > limit - length) return false;
         var central = new byte[length];
         stream.Position = position;

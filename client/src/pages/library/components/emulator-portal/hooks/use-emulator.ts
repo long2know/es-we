@@ -4,7 +4,7 @@ import { useEffect, useMemo } from 'react'
 import { useLoaderData, useRevalidator } from 'react-router'
 import useSWRImmutable from 'swr/immutable'
 import { client, parseResponse } from '#@/api/client.ts'
-import type { CoreName } from '#@/constants/core.ts'
+import { type CoreName, supportsSaveStates } from '#@/constants/core.ts'
 import { isInGameSaveCandidate } from '#@/constants/in-game-save.ts'
 import { isCompatiblePlaylistState } from '#@/constants/mounted-library.ts'
 import { getPuaePreference } from '#@/constants/preference.ts'
@@ -12,7 +12,9 @@ import type { Rom, State } from '#@/api/models.ts'
 import {
   useEmulatorLaunched,
   useIsFullscreen,
+  useIsGameOverlayPendingAtom,
   useLaunchButton,
+  useShowGameOverlayContent,
   useSpatialNavigationPaused,
 } from '#@/pages/library/atoms.ts'
 import { useIsDemo } from '#@/pages/library/hooks/use-demo.ts'
@@ -27,6 +29,7 @@ import {
 } from '#@/pages/library/utils/in-game-save.ts'
 import { prepareMountedPlaylist } from '#@/pages/library/utils/mounted-playlist.ts'
 import { enableN64PadStartup, n64InputBindings } from '#@/pages/library/utils/n64-input.ts'
+import { getPlatformSource, preparePlatformMedia } from '#@/pages/library/utils/platform-runtime.ts'
 import { withPuaeControls } from '#@/pages/library/utils/puae-controls.ts'
 import { PuaeBootError } from '#@/pages/library/utils/puae-media.ts'
 import { preparePuaeMedia, startPuae } from '#@/pages/library/utils/puae.ts'
@@ -67,14 +70,16 @@ export function useEmulator() {
     direct,
     emulatorGamepadMapping,
     mountedPbp: pbpPreparation,
-    playlistStartFailed,
+    startFailure,
     setActiveEmulator,
-    setPlaylistStartFailed,
+    setStartFailure,
   } = useEmulatorSession()
   const [launched, setLaunched] = useEmulatorLaunched()
   const isDemo = useIsDemo()
   const { revalidate } = useRevalidator()
   const [isFullscreen, setIsFullscreen] = useIsFullscreen()
+  const [, setOverlayPending] = useIsGameOverlayPendingAtom()
+  const [, setOverlayVisible] = useShowGameOverlayContent()
   const [launchButton] = useLaunchButton()
   const [, setSpatialNavigationPaused] = useSpatialNavigationPaused()
   const signal = direct?.controller.signal
@@ -84,7 +89,7 @@ export function useEmulator() {
   const romId = activeEmulator?.romId ?? rom.id
   const playlist = activeEmulator ? activeEmulator.playlistPlayback?.playlist : rom.mountedSource?.playlist
   // Resolve the choice before preparing a core: preparation can download the snapshot.
-  const resumeState = direct
+  const resumeState = !supportsSaveStates(core) ? undefined : direct
     ? direct.startFresh ? undefined : getCompatibleSnapshot(rom, currentUser?.id, core, state)
     : state?.core === core && isCompatiblePlaylistState(playlist, state.playlist) ? state : undefined
 
@@ -97,10 +102,12 @@ export function useEmulator() {
     [rom, romUrl],
   )
   const { bioses } = preference.emulator.platform[rom.platform]
+  const platformSource = useMemo(() => getPlatformSource(rom, core, bioses), [rom, core, bioses])
   const playbackOptions: NostalgistOption = useMemo(
     () => ({
-      bios:
-        core === 'puae' ? [] : bioses.map(({ fileId, fileName }) => ({ fileContent: getFileUrl(fileId), fileName })),
+      bios: core === 'puae' || platformSource
+        ? []
+        : bioses.map(({ fileId, fileName }) => ({ fileContent: getFileUrl(fileId), fileName })),
       core,
       ...(core === 'puae' && { onLaunch: startPuae }),
       retroarchConfig: {
@@ -130,7 +137,7 @@ export function useEmulator() {
       signal,
       state: !playlist && resumeState?.fileId ? getFileUrl(resumeState.fileId) : undefined,
     }),
-    [romObject, bioses, core, preference, emulatorGamepadMapping, shader, direct, signal, playlist, resumeState?.fileId, rom.platform],
+    [romObject, bioses, core, preference, emulatorGamepadMapping, shader, direct, signal, playlist, resumeState?.fileId, rom.platform, platformSource],
   )
   const options = activeEmulator?.options ?? playbackOptions
   const accountId = currentUser?.id
@@ -148,7 +155,7 @@ export function useEmulator() {
         }
       : undefined
   const canPrepare =
-    !signal?.aborted && !rom.mountedSource?.unsupportedReason &&
+    !signal?.aborted && !rom.mountedSource?.unsupportedReason && !platformSource?.blocked &&
     (!activeEmulator || (!direct && activeEmulator.mountedPbp === mountedPbp))
 
   const {
@@ -157,9 +164,14 @@ export function useEmulator() {
     isValidating,
     mutate: prepare,
   } = useSWRImmutable(
-    canPrepare ? { cartridge, options, pbp: mountedPbp?.source, playlist, puae, romId } : null,
+    canPrepare ? {
+      cartridge, options, pbp: mountedPbp?.source, platformSource, playlist, puae, romId,
+      ...(platformSource && { accountId }),
+    } : null,
     async (key) => {
-      const boot = key.puae ? await preparePuaeMedia(key.options, key.puae, key.playlist ?? false) : undefined
+      const boot = key.puae
+        ? await preparePuaeMedia(key.options, key.puae, key.playlist ?? false)
+        : key.platformSource ? await preparePlatformMedia(key.options, key.platformSource) : undefined
       signal?.throwIfAborted()
       const preparedOptions = boot?.options ?? key.options
       if (key.playlist) {
@@ -175,7 +187,7 @@ export function useEmulator() {
         direct?.own({ emulator })
         return { digest: undefined, emulator, playlistPlayback: undefined }
       }
-      const result = await prepareDirectGame(boot ? withPuaeControls(preparedOptions) : preparedOptions, key.cartridge)
+      const result = await prepareDirectGame(key.puae ? withPuaeControls(preparedOptions) : preparedOptions, key.cartridge)
       if (boot?.mount) {
         try {
           boot.mount(result.emulator.getEmscriptenFS())
@@ -187,11 +199,13 @@ export function useEmulator() {
       direct?.own(result)
       return result
     },
-    { shouldRetryOnError: (error) => !direct && !(error instanceof PuaeBootError) },
+    { shouldRetryOnError: (error) => !direct && !platformSource && !(error instanceof PuaeBootError) },
   )
 
   const emulator = activeEmulator?.emulator ?? prepared?.emulator
   const playlistPlayback = activeEmulator?.playlistPlayback ?? prepared?.playlistPlayback
+  // Classic starts the machine only after the launch animation finishes.
+  const recordAfterStart = !direct && Boolean(playlistPlayback || platformSource)
   const isPreparing = !rom || isValidating
   const inGameSave = activeEmulator?.inGameSave
 
@@ -201,6 +215,7 @@ export function useEmulator() {
       activeEmulator ||
       signal?.aborted ||
       isPreparing ||
+      platformSource?.blocked ||
       rom.mountedSource?.unsupportedReason ||
       (withState && !resumeState)
     ) {
@@ -229,7 +244,7 @@ export function useEmulator() {
       withState && resumeState?.playlist
         ? { state: resumeState.playlist, url: getFileUrl(resumeState.fileId) }
         : undefined
-    setPlaylistStartFailed(false)
+    setStartFailure()
     const session: PreparedEmulator = {
       core,
       emulator,
@@ -258,7 +273,7 @@ export function useEmulator() {
     }
     setLaunched(true)
 
-    if (!isDemo && (direct || !playlistPlayback)) {
+    if (!isDemo && !recordAfterStart) {
       await parseResponse(client.launch_records.$post({ form: { core, rom: romId } }, { init: { signal } }))
     }
   }
@@ -285,12 +300,15 @@ export function useEmulator() {
     const restoreGamepads = core === 'mupen64plus_next' ? enableN64PadStartup() : undefined
     try {
       await (playlistPlayback ? playlistPlayback.start(resumePlaylistState) : emulator.start())
+      if (platformSource && !direct && emulator.getStatus() !== 'running') {
+        throw new Error('Emulator did not start')
+      }
     } catch (error) {
-      if (direct || !playlistPlayback) {
+      if (direct || (!playlistPlayback && !platformSource)) {
         throw error
       }
-      setPlaylistStartFailed(true)
-      await exit()
+      setStartFailure(playlistPlayback ? 'playlist' : 'platform')
+      await exit({ discard: Boolean(platformSource) })
       return
     } finally {
       restoreGamepads?.()
@@ -338,26 +356,36 @@ export function useEmulator() {
       signal?.throwIfAborted()
       emulator.sendCommand('PAUSE_TOGGLE')
     }
-    if (!direct && !isDemo && playlistPlayback) {
+    if (!isDemo && recordAfterStart) {
       await parseResponse(client.launch_records.$post({ form: { core, rom: romId } }))
     }
   }
 
-  async function exit({ reloadAfterExit = false } = {}) {
+  async function exit({ discard = false, reloadAfterExit = false } = {}) {
     if (direct) {
       if (!signal?.aborted) direct.onExit()
       return
     }
     const status = emulator?.getStatus() || ''
     if (
-      ['paused', 'running'].includes(status) ||
+      discard || ['paused', 'running'].includes(status) ||
       (status === 'initial' && (activeEmulator?.playlistPlayback || inGameSave))
     ) {
       inGameSave?.controller.abort()
       playlistPlayback?.close()
-      emulator?.exit()
+      const promises: Promise<unknown>[] = []
+      if (discard && emulator) {
+        // A failed core can still be initial or already terminated. Never reuse it on Retry.
+        const canvas = emulator.getCanvas()
+        if (status !== 'terminated') attempt(() => emulator.exit())
+        canvas.remove()
+        setOverlayVisible(false)
+        setOverlayPending(false)
+        promises.push(prepare(undefined, { revalidate: false }))
+      } else {
+        emulator?.exit()
+      }
       setLaunched(false)
-      const promises: Promise<void>[] = []
       if (document.fullscreenElement) {
         promises.push(document.exitFullscreen())
       }
@@ -365,9 +393,11 @@ export function useEmulator() {
       await attemptAsync(() => Promise.all(promises))
       setSpatialNavigationPaused(false)
       setIsFullscreen(false)
-      focus(launchButton)
       offCancel()
-      await attemptAsync(prepare)
+      if (!discard) {
+        focus(launchButton)
+        await attemptAsync(prepare)
+      }
       setActiveEmulator(null)
       if (reloadAfterExit) {
         await revalidate()
@@ -446,12 +476,12 @@ export function useEmulator() {
     launched,
     playlist,
     playlistPlayback,
-    playlistStartFailed,
+    startFailure,
     prepare,
     resumeState,
     romId,
     setLaunched,
-    setPlaylistStartFailed,
+    setStartFailure,
     start,
     syncCartridgeSave,
     toggleFullscreen,

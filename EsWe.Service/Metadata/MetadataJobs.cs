@@ -36,6 +36,7 @@ internal sealed partial class MountedLibrary
         return connection.Query<string>($"""
             SELECT r.id FROM roms r
             WHERE {MetadataCandidates} AND {Api.Ungrouped()}
+            AND (@ArtworkOnly = 1 OR r.platform NOT IN @CatalogOnlyPlatforms)
             AND (@Automatic = 0
                 OR json_extract(r.mounted_source, '$.metadata') IN ('pending', 'disabled')
                 OR (r.platform IN ('amiga', 'amiga600', 'amiga1200', 'amigacd32', 'cdtv')
@@ -46,7 +47,8 @@ internal sealed partial class MountedLibrary
                 OR (json_extract(r.mounted_source, '$.metadata') = 'error'
                     AND coalesce(json_extract(r.mounted_source, '$.metadataAttemptedAt'), 0) < @RetryBefore))
             ORDER BY r.id
-            """, new { Platform = platform, ArtworkOnly = artworkOnly, Automatic = automatic, RetryBefore = Api.Now() - 300_000 })
+            """, new { Platform = platform, ArtworkOnly = artworkOnly, Automatic = automatic, CatalogOnlyPlatforms,
+                RetryBefore = Api.Now() - 300_000 })
             .ToArray();
     }
 

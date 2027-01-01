@@ -1,11 +1,31 @@
-.touch-gamepad {
+.touch-gamepad,
+canvas[data-ds-screen] {
   --tool: clamp(38px, 10vmin, 44px);
-  --face: clamp(46px, 14vmin, 60px);
   --pad: clamp(114px, 34vmin, 150px);
+  touch-action: none;
+}
+
+/* Keep the entire bottom screen touchable. RetroArch translates canvas input into the DS viewport. */
+@media (width < 64rem) {
+  canvas[data-ds-screen='controls'] {
+    --menu-height: calc(var(--tool) + 16px + env(safe-area-inset-bottom));
+    height: calc(100% - var(--menu-height)) !important;
+  }
+}
+
+@media (width < 64rem) and (orientation: portrait) {
+  canvas[data-ds-screen='controls'] {
+    --top: calc(var(--tool) + 16px + env(safe-area-inset-top));
+    top: var(--top) !important;
+    height: calc(100% - var(--top) - var(--menu-height) - var(--pad) - var(--tool) - 12px) !important;
+  }
+}
+
+.touch-gamepad {
+  --face: clamp(46px, 14vmin, 60px);
   position: absolute;
   inset: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right))
     calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
-  touch-action: none;
   user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;

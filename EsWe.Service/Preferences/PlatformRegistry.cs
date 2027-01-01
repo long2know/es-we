@@ -7,7 +7,11 @@ internal sealed record BiosDefinition(string Name, string? Md5 = null, bool Requ
 
 internal sealed record PlatformDefinition(
     string Name, string[] FileExtensions, string LibretroName, BiosDefinition[] Bioses,
-    string[] Cores, bool MountedOnly);
+    string[] Cores, bool MountedOnly)
+{
+    internal bool AmigaVariant => Name is "amiga600" or "amiga1200" or "amigacd32" or "cdtv";
+    internal bool OptInMount => MountedOnly && !AmigaVariant;
+}
 
 internal static class PlatformRegistry
 {

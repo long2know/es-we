@@ -110,7 +110,8 @@ internal static partial class Api
                 WHERE user_id IS NULL AND status = 1 AND mounted_source IS NOT NULL
                   AND json_extract(mounted_source, '$.available') = 1
                 """);
-            names.AddRange(detected.Where(name => KnownPlatform(name) && (!explicitPlatforms || !UploadPlatform(name))));
+            names.AddRange(detected.Where(name => PlatformRegistry.All.TryGetValue(name, out var platform) &&
+                (platform.AmigaVariant || !explicitPlatforms && !platform.MountedOnly)));
             names = names.Distinct().ToList();
         }
         resolvedUi["platforms"] = PlatformArray(names);

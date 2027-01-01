@@ -17,7 +17,7 @@ internal sealed partial class MountedLibrary
         var source = MetadataSource(current);
         var path = MediaPath(source);
         var separator = path.IndexOf('/');
-        if (separator <= 0 || ResolvePlatform(path[..separator]) != current.Platform ||
+        if (separator <= 0 || ResolveIndexedPlatform(path[..separator], current.Platform) == null ||
             current.FileId != MediaFileId(source) || !EsdeOverlayStore.SafePath(path))
             throw MetadataUnavailable();
         if (MatchSnapshot(current) != MatchSnapshot(expected)) throw MetadataStale();

@@ -1,8 +1,9 @@
 import { useTranslation } from 'react-i18next'
 import { mountedPlaylistFormats } from '#@/constants/mounted-library.ts'
-import { isAmigaPlatform, platformMap } from '#@/constants/platform.ts'
+import { isAmigaPlatform, isExtendedPlatform, platformMap } from '#@/constants/platform.ts'
 import { usePreference } from '../../hooks/use-preference.ts'
 import { useRom } from '../../hooks/use-rom.ts'
+import { missingPlatformBioses } from '../../utils/platform-firmware.ts'
 import { PuaeBootError } from '../../utils/puae-media.ts'
 
 const isAppleMobile = /iphone|ipad|ipod/iu.test(navigator.userAgent)
@@ -15,6 +16,19 @@ export const needsLaunchGesture = isAppleMobile || isAppleMobileDesktopMode
 export function useUnsupportedReason() {
   const rom = useRom()
   const { t } = useTranslation()
+  if (isExtendedPlatform(rom.platform)) {
+    if (!rom.mountedSource?.available) return t('game.metadataRepair.source-unavailable')
+    const { displayNameI18nKey, fileExtensions } = platformMap[rom.platform]
+    const extension = rom.fileName.slice(rom.fileName.lastIndexOf('.')).toLowerCase()
+    if (!fileExtensions.includes(extension)) {
+      return t('mountedLibrary.unsupportedFormat', {
+        extension,
+        formats: fileExtensions.join(', '),
+        platform: t(displayNameI18nKey),
+      })
+    }
+    if (rom.mountedSource.unsupportedReason && extension === '.zip') return t('mountedLibrary.unsupportedZip')
+  }
   if (!rom.mountedSource?.unsupportedReason) return
 
   const { playlistIssue, unsupportedReason } = rom.mountedSource
@@ -37,12 +51,9 @@ export function useUnsupportedReason() {
 }
 
 export function useMissingBioses() {
-  const { platform } = useRom()
+  const rom = useRom()
   const { preference } = usePreference()
-  const { bioses } = preference.emulator.platform[platform]
-  return platformMap[platform].bioses?.filter(
-    (bios) => bios.required && !bioses?.some((b) => b.fileName === bios.name),
-  )
+  return missingPlatformBioses(rom.platform, preference.emulator.platform[rom.platform].bioses, rom)
 }
 
 export function useLaunchError(error: unknown, playlistStartFailed: boolean) {

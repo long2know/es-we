@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { isMountedOnlyPlatform, platformMap, type PlatformName } from '#@/constants/platform.ts'
+import { isExtendedPlatform, isMountedOnlyPlatform, platformMap, type PlatformName } from '#@/constants/platform.ts'
 import { getPlatformBanner, getPlatformDevicePhoto } from '#@/utils/client/library.ts'
 import { useDate } from '../../hooks/use-date.ts'
 import { CompanyLogo } from '../../platform/components/company-logo.tsx'
@@ -15,6 +15,7 @@ export function DeviceInfo({ platform }: Readonly<{ platform: PlatformName }>) {
   }
 
   const { info } = platformData
+  const local = isExtendedPlatform(platform)
   const banner = getPlatformBanner(platform)
   const devicePhoto = getPlatformDevicePhoto(platform)
 
@@ -60,7 +61,7 @@ export function DeviceInfo({ platform }: Readonly<{ platform: PlatformName }>) {
               <div className='mt-1 pl-6'>
                 {isValidDate(info.releaseDate) ? (
                   <>
-                    {formatDate(info.releaseDate)}
+                    {info.releaseDate.length < 10 ? info.releaseDate : formatDate(info.releaseDate)}
                     <span className='ml-1.5 text-xs opacity-50'>{formatDateRelative(info.releaseDate)}</span>
                   </>
                 ) : (
@@ -78,7 +79,7 @@ export function DeviceInfo({ platform }: Readonly<{ platform: PlatformName }>) {
                   </span>
                 </div>
                 <div className='mt-1 pl-6'>
-                  <CompanyLogo className='h-5' company={manufacturer || ''} fallback={manufacturer} />
+                  {local ? manufacturer : <CompanyLogo className='h-5' company={manufacturer || ''} fallback={manufacturer} />}
                 </div>
               </div>
             ) : (
@@ -89,7 +90,7 @@ export function DeviceInfo({ platform }: Readonly<{ platform: PlatformName }>) {
                     <span>{t('common.developer')}</span>
                   </div>
                   <div className='mt-1 pl-6'>
-                    <CompanyLogo className='h-5' company={developer || ''} fallback={developer} />
+                    {local ? developer : <CompanyLogo className='h-5' company={developer || ''} fallback={developer} />}
                   </div>
                 </div>
                 <div>
@@ -98,7 +99,7 @@ export function DeviceInfo({ platform }: Readonly<{ platform: PlatformName }>) {
                     <span>{t('common.manufacturer')}</span>
                   </div>
                   <div className='mt-1 pl-6'>
-                    <CompanyLogo className='h-5' company={manufacturer || ''} fallback={manufacturer} />
+                    {local ? manufacturer : <CompanyLogo className='h-5' company={manufacturer || ''} fallback={manufacturer} />}
                   </div>
                 </div>
               </>

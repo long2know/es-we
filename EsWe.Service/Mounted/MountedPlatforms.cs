@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace EsWe.Service;
 
@@ -26,10 +27,13 @@ internal sealed partial class MountedLibrary
             "lynx" => "atarilynx",
             "mastersystem" => "sms",
             "md" or "megadrive" => "genesis",
-            "pcenginecd" or "supergrafx" or "tg16" => "pcengine",
+            "megacd" or "megacdjp" => "segacd",
+            "neogeocdjp" => "neogeocd",
             "ps1" => "psx",
             "sfc" => "snes",
             "sg1000" => "sg-1000",
+            "tg-cd" => "pcenginecd",
+            "tg16" => "pcengine",
             "virtualboy" => "vb",
             "ws" => "wonderswan",
             "wsc" => "wonderswancolor",
@@ -37,9 +41,27 @@ internal sealed partial class MountedLibrary
         };
     }
 
+    // A manual-mode restart restores the previous index without walking the ROM tree.
+    // Only a full scan splits the two historical PC Engine aliases.
+    internal static bool LegacyPcEngineAlias(string system) =>
+        system.ToLowerInvariant() is "pcenginecd" or "supergrafx";
+
+    private static string? ResolveIndexedPlatform(string system, string platform)
+    {
+        var current = ResolvePlatform(system);
+        return current == platform || platform == "pcengine" && LegacyPcEngineAlias(system) ? current : null;
+    }
+
     private static readonly HashSet<string> KnownRomExtensions = PlatformRegistry.All.Values
+        .Where(platform => !platform.OptInMount)
         .SelectMany(platform => platform.FileExtensions)
         .Concat([".7z", ".rar", ".img", ".rom", ".smd", ".v64"])
+        .ToHashSet(StringComparer.Ordinal);
+
+    private static readonly HashSet<string> OptInMediaExtensions = PlatformRegistry.All.Values
+        .Where(platform => platform.OptInMount)
+        .SelectMany(platform => platform.FileExtensions)
+        .Concat([".cue", ".m3u", ".m3u8", ".ccd", ".gdi", ".pbp", ".cdi", ".mds", ".mdf", ".nrg", ".toc", ".abs", ".cof"])
         .ToHashSet(StringComparer.Ordinal);
 
     private static bool HasAmigaPlaylists(string platform) =>
@@ -74,11 +96,11 @@ internal sealed partial class MountedLibrary
         else if ((amiga && (IsFloppyExtension(ext) || ext is ".hdf" or ".hdz" or ".m3u")) ||
                  (platform == "psx" && ext is ".pbp" or ".m3u"))
             return true;
-        else if (ext is ".cue" or ".m3u" or ".m3u8" or ".iso" or ".ccd" or ".gdi" or ".pbp")
+        else if (!definition.OptInMount && ext is ".cue" or ".m3u" or ".m3u8" or ".iso" or ".ccd" or ".gdi" or ".pbp")
             reason = amiga || platform == "cdtv"
                 ? "Use a floppy M3U playlist or a standalone CHD or ISO under amigacd32 or cdtv. No source conversion is performed."
                 : "This mounted disc/playlist format is not supported. PlayStation mounts accept standalone CHD, compatible single-disc PBP, or M3U listing only CHDs. No source conversion is performed.";
-        else if (KnownRomExtensions.Contains(ext))
+        else if (KnownRomExtensions.Contains(ext) || definition.OptInMount && OptInMediaExtensions.Contains(ext))
             reason = $"The {extension} format is not supported for {platform} by this browser integration. The source is indexed without conversion and cannot be launched.";
         return reason != null;
     }
@@ -177,6 +199,35 @@ internal sealed partial class MountedLibrary
             }
         }
         return index;
+    }
+
+    private static string? SegaCdBios(string path)
+    {
+        foreach (Match tag in Regex.Matches(Path.GetFileName(path), @"[(\[]([^)\]]+)[)\]]", RegexOptions.NonBacktracking))
+        {
+            switch (tag.Groups[1].Value.Trim().ToUpperInvariant())
+            {
+                case "U" or "US" or "USA" or "NTSC-U": return "bios_CD_U.bin";
+                case "E" or "EU" or "EUR" or "EUROPE" or "PAL": return "bios_CD_E.bin";
+                case "J" or "JP" or "JPN" or "JAPAN" or "NTSC-J": return "bios_CD_J.bin";
+            }
+        }
+        return path.StartsWith("megacdjp/", StringComparison.OrdinalIgnoreCase) ? "bios_CD_J.bin" : null;
+    }
+
+    internal void CheckLaunch(RomRow rom, string core)
+    {
+        var source = ReadSource(rom);
+        if (source["unsupportedReason"]?.GetValue<string>() is { Length: > 0 } reason)
+            throw new ApiError(422, reason);
+        if (!PlatformRegistry.All.TryGetValue(rom.Platform, out var platform) || !platform.OptInMount) return;
+        if (!platform.Cores.Contains(core)) throw new ApiError(422, "Emulator choice is not available for this game");
+        if (rom.Platform is not ("3do" or "neogeocd" or "pcenginecd" or "segacd")) return;
+
+        var region = rom.Platform == "segacd" ? SegaCdBios(MediaPath(source)) : null;
+        var names = platform.Bioses.Select(bios => bios.Name).Where(name => region == null || name == region);
+        if (!_snapshot.Bios.Platforms.TryGetValue(rom.Platform, out var files) || !names.Any(files.ContainsKey))
+            throw new ApiError(422, $"Missing mounted BIOS: {string.Join(" or ", names)}");
     }
 
     internal JsonArray Bioses(string platform)

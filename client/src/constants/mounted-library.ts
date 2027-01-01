@@ -1,5 +1,5 @@
 import type { CoreName } from './core.ts'
-import { isAmigaPlatform, isPlatformName, platformMap, type PlatformName } from './platform.ts'
+import { isAmigaPlatform, isExtendedPlatform, isPlatformName, platformMap, type PlatformName } from './platform.ts'
 
 export interface MountedLibrarySettings {
   automaticMetadata: boolean
@@ -242,13 +242,15 @@ const systemAliases: Record<string, PlatformName> = {
   'mame2003-plus': 'arcade',
   mastersystem: 'sms',
   md: 'genesis',
+  megacd: 'segacd',
+  megacdjp: 'segacd',
   megadrive: 'genesis',
   neogeo: 'arcade',
-  pcenginecd: 'pcengine',
+  neogeocdjp: 'neogeocd',
   ps1: 'psx',
   sfc: 'snes',
   sg1000: 'sg-1000',
-  supergrafx: 'pcengine',
+  'tg-cd': 'pcenginecd',
   tg16: 'pcengine',
   virtualboy: 'vb',
   whdload: 'amiga',
@@ -266,7 +268,7 @@ export function resolveMountedPlatform(directory: string) {
 
 export function hasMountedCatalogScope(platform: PlatformName, sourcePath: string) {
   const system = sourcePath.split('/', 1)[0].toLowerCase()
-  return platform !== 'pcengine' || (system !== 'pcenginecd' && system !== 'supergrafx')
+  return platform !== 'pcengine' || !['pcenginecd', 'supergrafx', 'tg-cd'].includes(system)
 }
 
 export type MountedCatalogPlatform = Exclude<PlatformName, 'amiga600' | 'amiga1200'>
@@ -289,13 +291,19 @@ export function getMountedLibretroName(platform: MountedCatalogPlatform) {
 }
 
 const knownRomExtensions = new Set([
-  ...Object.values(platformMap).flatMap((platform) => platform.fileExtensions),
+  ...Object.values(platformMap).flatMap((platform) => isExtendedPlatform(platform.name) ? [] : platform.fileExtensions),
   '.7z',
   '.rar',
   '.img',
   '.rom',
   '.smd',
   '.v64',
+])
+
+const extendedRomExtensions = new Set([
+  ...knownRomExtensions,
+  ...Object.values(platformMap).flatMap((platform) => platform.fileExtensions),
+  '.cue', '.m3u', '.m3u8', '.ccd', '.gdi', '.pbp', '.cdi', '.mds', '.mdf', '.nrg', '.toc', '.abs', '.cof',
 ])
 
 export function isMountedPsxPbp(platform: PlatformName, extension: string) {
@@ -332,7 +340,8 @@ export function getMountedFormat(platform: PlatformName, extension: string) {
   ) {
     return { supported: true }
   }
-  if (['.cue', '.m3u', '.m3u8', '.iso', '.ccd', '.gdi', '.pbp'].includes(ext)) {
+  const extended = isExtendedPlatform(platform)
+  if (!extended && ['.cue', '.m3u', '.m3u8', '.iso', '.ccd', '.gdi', '.pbp'].includes(ext)) {
     return {
       supported: false,
       unsupportedReason: isAmigaPlatform(platform)
@@ -340,7 +349,7 @@ export function getMountedFormat(platform: PlatformName, extension: string) {
         : 'This mounted disc/playlist format is not supported. PlayStation mounts accept standalone CHD, compatible single-disc PBP, or M3U listing only CHDs. No source conversion is performed.',
     }
   }
-  if (knownRomExtensions.has(extension.toLowerCase())) {
+  if ((extended ? extendedRomExtensions : knownRomExtensions).has(ext)) {
     return {
       supported: false,
       unsupportedReason: `The ${extension} format is not supported for ${platform} by this browser integration. The source is indexed without conversion and cannot be launched.`,

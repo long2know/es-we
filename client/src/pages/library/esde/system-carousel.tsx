@@ -46,7 +46,10 @@ export function SystemCarousel() {
   const selected = systems[index]
   const info = selected && platformMap[selected.name].info
   const year = info && DateTime.fromISO(info.releaseDate, { setZone: true }).year
-  const indexed = data?.platforms.find(({ platform }) => platform === selected?.name)?.indexed
+  const counts = new Map(data?.platforms.map(({ platform, indexed }) => [platform, indexed]))
+  const indexed = selected && counts.get(selected.name)
+  // A settings change updates the enabled systems before the home loader's game list.
+  const empty = !newAddedRoms.length && !systems.some(({ name }) => counts.get(name))
   const stats = [
     info?.manufacturer ?? info?.developer,
     year,
@@ -120,7 +123,7 @@ export function SystemCarousel() {
           <div aria-live='polite' className='esde-caption'>
             <h2>{selected.text}</h2>
             {stats.length > 0 ? <p>{stats.join('  ·  ')}</p> : null}
-            {!hideEmpty && !newAddedRoms.length ? (
+            {!hideEmpty && empty ? (
               <p>{t('esde.browse.emptyLibrary', 'No games yet. Switch to Classic to manage your library.')}</p>
             ) : null}
           </div>

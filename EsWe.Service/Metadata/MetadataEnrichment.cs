@@ -65,6 +65,8 @@ internal sealed partial class MountedLibrary
         var manual = request != null;
         if (!manual && source["metadata"]?.GetValue<string>() == "manual")
             return rom;
+        CheckLegacyCatalog(rom, source);
+        RequireIdentificationProvider(rom.Platform);
         var amiga = AmigaSystem(rom.Platform) && !manual;
         try
         {

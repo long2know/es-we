@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { supportsSaveStates } from '#@/constants/core.ts'
 import { useIsDemo } from '#@/pages/library/hooks/use-demo.ts'
 import { focus } from '#@/pages/library/utils/spatial-navigation.ts'
 import { useEmulatorSession } from '../emulator-session-provider.tsx'
@@ -11,6 +12,7 @@ import { GameOverlayButton } from './game-overlay-button.tsx'
 export function GameOverlayButtons() {
   const { t } = useTranslation()
   const { core, emulator, exit, playlist } = useEmulator()
+  const canSave = supportsSaveStates(core)
   const { direct } = useEmulatorSession()
   const { saveManualState } = useGameStates()
   const { hide, isPending, setIsPending } = useGameOverlay()
@@ -80,10 +82,12 @@ export function GameOverlayButtons() {
         {t('game.resume')}
       </GameOverlayButton>
 
-      <GameOverlayButton disabled={isDemo || isPending} onClick={handleClickSaveState}>
-        <span className='icon-[mdi--content-save] size-5' />
-        {t('emulator.saveState')}
-      </GameOverlayButton>
+      {canSave ? (
+        <GameOverlayButton disabled={isDemo || isPending} onClick={handleClickSaveState}>
+          <span className='icon-[mdi--content-save] size-5' />
+          {t('emulator.saveState')}
+        </GameOverlayButton>
+      ) : null}
 
       <div className='hidden lg:block lg:flex-1' />
 
@@ -92,19 +96,25 @@ export function GameOverlayButtons() {
         {t('emulator.restart')}
       </GameOverlayButton>
 
-      <GameOverlayButton disabled={isPending} onClick={handleClickExit}>
+      <GameOverlayButton
+        dataSnRight={canSave ? undefined : '.game-overlay-buttons button:first-child'}
+        disabled={isPending}
+        onClick={handleClickExit}
+      >
         <span className='icon-[mdi--exit-to-app] size-5' />
         {t('common.exit')}
       </GameOverlayButton>
 
-      <GameOverlayButton
-        dataSnRight='.game-overlay-buttons button:first-child'
-        disabled={isDemo || isPending}
-        onClick={handleClickSaveExit}
-      >
-        <span className='icon-[mdi--location-exit] size-5' />
-        {t('emulator.saveAndExit')}
-      </GameOverlayButton>
+      {canSave ? (
+        <GameOverlayButton
+          dataSnRight='.game-overlay-buttons button:first-child'
+          disabled={isDemo || isPending}
+          onClick={handleClickSaveExit}
+        >
+          <span className='icon-[mdi--location-exit] size-5' />
+          {t('emulator.saveAndExit')}
+        </GameOverlayButton>
+      ) : null}
       {saveFailed ? (
         <p className='text-sm text-red-300' role='alert'>
           {playlist ? t('error.failedToSavePlaylistState') : `${t('emulator.saveState')}: ${t('common.failed')}`}

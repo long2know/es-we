@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { supportsSaveStates } from '#@/constants/core.ts'
 import { useShowGameOverlayContent, useEmulatorLaunched } from '#@/pages/library/atoms.ts'
 import { useIsDemo } from '#@/pages/library/hooks/use-demo.ts'
 import { usePreference } from '#@/pages/library/hooks/use-preference.ts'
@@ -6,7 +7,7 @@ import { useEmulator } from './use-emulator.ts'
 import { useGameStates } from './use-game-states.ts'
 
 export function useAutosave() {
-  const { emulator } = useEmulator()
+  const { core, emulator } = useEmulator()
   const { preference } = usePreference()
   const { saveAutoState } = useGameStates()
   const isDemo = useIsDemo()
@@ -18,7 +19,7 @@ export function useAutosave() {
   const pausedAtRef = useRef<number | null>(null)
   const nextSaveAtRef = useRef<number | null>(null)
   const intervalSeconds = preference.emulator.autoSaveInterval
-  const isDisabled = intervalSeconds === 0 || isDemo
+  const isDisabled = intervalSeconds === 0 || isDemo || !supportsSaveStates(core)
 
   useEffect(() => () => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current)

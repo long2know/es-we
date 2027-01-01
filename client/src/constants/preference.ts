@@ -1,7 +1,7 @@
 import { mapValues } from 'es-toolkit'
 import { mergePreference } from '../utils/isomorphic/preference.ts'
 import type { CoreName } from './core'
-import { platformMap, type PlatformName } from './platform.ts'
+import { isExtendedPlatform, platformMap, type PlatformName } from './platform.ts'
 
 export type PlatformSortBy = 'alphabet' | 'popularity' | 'release_date'
 export type PlatformSortOrder = 'ascending' | 'descending'
@@ -142,10 +142,10 @@ export const defaultPreference: ResolvedPreference = {
       },
     },
     fullscreen: false,
-    platform: mapValues(platformMap, ({ cores: [core] }) => ({
+    platform: mapValues(platformMap, ({ name, cores: [core] }) => ({
       bioses: [],
       core,
-      rewindEnabled: true,
+      rewindEnabled: !isExtendedPlatform(name),
       shader: 'inherit',
     })),
     shader: '',

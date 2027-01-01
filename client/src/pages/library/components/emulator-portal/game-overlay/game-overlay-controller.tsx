@@ -17,7 +17,9 @@ export function GameOverlayController() {
   }
   const idle = useMouseIdle(3000)
   const { hide, show, visible } = useGameOverlay()
-  const { core, exit, isFullscreen, toggleFullscreen } = useEmulator()
+  const { core, emulator, exit, isFullscreen, toggleFullscreen } = useEmulator()
+  const ds = rom.platform === 'nds'
+  const vice = rom.platform === 'c64' || rom.platform === 'vic20'
   const [launched] = useEmulatorLaunched()
 
   async function handleClickExit() {
@@ -35,29 +37,40 @@ export function GameOverlayController() {
       {controllerVisible ? (
         <motion.div
           animate={{ opacity: 1 }}
-          className={clsx('hidden flex-col justify-between lg:flex', {
-            'pointer-events-none! [&_button]:pointer-events-auto': core === 'puae',
+          className={clsx('hidden flex-col lg:flex', {
+            'pointer-events-none! [&_button]:pointer-events-auto': core === 'puae' || ds,
+            'justify-between': !ds,
           })}
           exit={{ opacity: 0 }}
           initial={{ opacity: 0 }}
           role='toolbar'
           transition={{ duration: 0.2 }}
         >
-          <div>
-            <div className='flex h-20 w-full items-center justify-end bg-linear-to-b from-black/70 to-black/40 px-4'>
+          <div className={ds ? 'absolute top-0 right-0 z-10' : undefined}>
+            <div className={clsx('flex h-20 w-full items-center justify-end px-4', !ds && 'bg-linear-to-b from-black/70 to-black/40')}>
               <ControllerButton onClick={handleClickExit} title={t('common.exit')}>
                 <span className='icon-[mdi--close]' />
               </ControllerButton>
             </div>
-            <div className='h-20 bg-linear-to-b from-black/40 to-transparent' />
+            {ds ? null : <div className='h-20 bg-linear-to-b from-black/40 to-transparent' />}
           </div>
 
           <div>
-            <div className='h-20 bg-linear-to-b from-transparent to-black/40' />
-            <div className='flex h-20 w-full items-center bg-linear-to-b from-black/40 to-black/70 px-4'>
+            {ds ? null : <div className='h-20 bg-linear-to-b from-transparent to-black/40' />}
+            <div className={clsx('flex h-20 w-full items-center px-4', ds ? 'bg-black/50 pr-16' : 'bg-linear-to-b from-black/40 to-black/70')}>
               <ControllerButton onClick={handleClickPause} title={t('emulator.pause')}>
                 <span className='icon-[mdi--pause]' />
               </ControllerButton>
+              {vice ? (
+                <ControllerButton
+                  aria-label={t('emulator.viceKeyboard')}
+                  onClick={() => emulator?.press('select')}
+                  onMouseDown={(event) => event.preventDefault()}
+                  title={t('emulator.viceKeyboard')}
+                >
+                  <span className='icon-[mdi--keyboard]' />
+                </ControllerButton>
+              ) : null}
               <div className='hidden flex-1 items-center justify-center gap-4 lg:flex'>
                 <GameInputMessage />
               </div>

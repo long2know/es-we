@@ -61,9 +61,8 @@ internal static partial class Api
             return error;
 
         var rom = RequireRom(c, romId);
-        if (rom.MountedSource is not null &&
-            JsonNode.Parse(rom.MountedSource)?["unsupportedReason"]?.GetValue<string>() is { Length: > 0 } reason)
-            throw new ApiError(422, reason);
+        if (rom.MountedSource is not null)
+            c.RequestServices.GetRequiredService<MountedLibrary>().CheckLaunch(rom, core);
 
         using var db = Open(c);
         db.Execute("""

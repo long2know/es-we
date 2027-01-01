@@ -63,6 +63,7 @@ export function PlatformSettings() {
                 disabled={
                   !data || Boolean(error) || isLoading || isUpdating || data.running || detectedPlatforms.length === 0
                 }
+                disabledFocusable={isUpdating}
                 loading={isUpdating}
                 onClick={handleEnableDetected}
                 type='button'

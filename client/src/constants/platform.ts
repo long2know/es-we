@@ -1,7 +1,7 @@
 import { mapValues, sortBy } from 'es-toolkit'
 import type { CoreName } from './core.ts'
 
-interface Bios {
+export interface Bios {
   md5?: string
   name: string
   required?: boolean
@@ -49,8 +49,14 @@ export function isAmigaPlatform(value: unknown): value is AmigaPlatformName {
   return amigaPlatformNames.some((name) => name === value)
 }
 
-export function isMountedOnlyPlatform(value: unknown): value is Exclude<AmigaPlatformName, 'amiga'> {
-  return value !== 'amiga' && isAmigaPlatform(value)
+export type ExtendedPlatformName = keyof typeof extendedPlatformMap
+
+export function isExtendedPlatform(value: unknown): value is ExtendedPlatformName {
+  return typeof value === 'string' && Object.hasOwn(extendedPlatformMap, value)
+}
+
+export function isMountedOnlyPlatform(value: unknown): value is Exclude<AmigaPlatformName, 'amiga'> | ExtendedPlatformName {
+  return isExtendedPlatform(value) || (value !== 'amiga' && isAmigaPlatform(value))
 }
 
 export function isUploadPlatform(value: unknown): value is PlatformName {
@@ -86,6 +92,146 @@ function amigaPlatform(name: AmigaPlatformName, releaseDate: string): BasePlatfo
     platform.libretroName = 'Commodore - CDTV'
   }
   return platform
+}
+
+interface ExtendedPlatform extends Omit<BasePlatform, 'displayNameI18nKey' | 'info'> {
+  developer?: string
+  manufacturer: string
+  releaseDate: string
+}
+
+const extendedPlatformMap = {
+  supergrafx: {
+    cores: ['geargrafx'],
+    fileExtensions: ['.sgx', '.pce', '.zip'],
+    libretroName: 'NEC - PC Engine SuperGrafx',
+    developer: 'NEC, Hudson Soft',
+    manufacturer: 'NEC',
+    releaseDate: '1989-12-08',
+  },
+  vectrex: {
+    cores: ['vecx'],
+    fileExtensions: ['.vec', '.bin', '.zip'],
+    libretroName: 'GCE - Vectrex',
+    developer: 'Smith Engineering',
+    manufacturer: 'General Consumer Electronics',
+    releaseDate: '1982-11',
+  },
+  segacd: {
+    bioses: [
+      { md5: '854b9150240a198070150e4566ae1290', name: 'bios_CD_U.bin' },
+      { md5: 'e66fa1dc5820d254611fdcdba0662372', name: 'bios_CD_E.bin' },
+      { md5: '278a9397d192149e84e820ac621a8edd', name: 'bios_CD_J.bin' },
+    ],
+    cores: ['genesis_plus_gx', 'picodrive'],
+    fileExtensions: ['.chd'],
+    libretroName: 'Sega - Mega-CD - Sega CD',
+    manufacturer: 'Sega',
+    releaseDate: '1991-12-12',
+  },
+  pcenginecd: {
+    bioses: [{ md5: '38179df8f4ac870017db21ebcbf53114', name: 'syscard3.pce', required: true }],
+    cores: ['mednafen_pce_fast'],
+    fileExtensions: ['.chd'],
+    libretroName: 'NEC - PC Engine CD - TurboGrafx-CD',
+    developer: 'NEC, Hudson Soft',
+    manufacturer: 'NEC',
+    releaseDate: '1988-12-04',
+  },
+  arduboy: {
+    cores: ['ardens'],
+    fileExtensions: ['.hex', '.arduboy', '.zip'],
+    libretroName: 'Arduboy Inc - Arduboy',
+    developer: 'Kevin Bates',
+    manufacturer: 'Arduboy Inc.',
+    releaseDate: '2016',
+  },
+  uzebox: {
+    cores: ['uzem'],
+    fileExtensions: ['.uze', '.zip'],
+    libretroName: 'Uzebox',
+    developer: 'Alec Bourque',
+    manufacturer: 'Uzebox',
+    releaseDate: '2008',
+  },
+  c64: {
+    cores: ['vice_x64sc', 'vice_x64'],
+    fileExtensions: ['.crt', '.prg', '.d64', '.t64', '.tap', '.zip'],
+    libretroName: 'Commodore - 64',
+    manufacturer: 'Commodore',
+    releaseDate: '1982-08',
+  },
+  vic20: {
+    cores: ['vice_xvic'],
+    fileExtensions: ['.crt', '.prg', '.d64', '.t64', '.tap', '.20', '.40', '.60', '.a0', '.b0', '.rom', '.bin', '.zip'],
+    libretroName: 'Commodore - VIC-20',
+    manufacturer: 'Commodore',
+    releaseDate: '1980-06',
+  },
+  '3do': {
+    bioses: [
+      { md5: 'f47264dd47fe30f73ab3c010015c155b', name: 'panafz1.bin' },
+      { md5: '51f2f43ae2f3508a14d9f56597e2d3ce', name: 'panafz10.bin' },
+      { md5: 'a48e6746bd7edec0f40cff078f0bb19f', name: 'panafz10e-anvil.bin' },
+      { md5: 'a496cfdded3da562759be3561317b605', name: 'panafz1j.bin' },
+      { md5: '8639fd5e549bd6238cfee79e3e749114', name: 'goldstar.bin' },
+      { md5: '35fa1a1ebaaeea286dc5cd15487c13ea', name: 'sanyotry.bin' },
+    ],
+    cores: ['opera'],
+    fileExtensions: ['.chd', '.iso'],
+    libretroName: 'The 3DO Company - 3DO',
+    developer: 'The 3DO Company',
+    manufacturer: 'Panasonic, GoldStar, Sanyo',
+    releaseDate: '1993-10-04',
+  },
+  neogeocd: {
+    bioses: [
+      { md5: '8834880c33164ccbe6476b559f3e37de', name: 'neocd_f.rom' },
+      { md5: 'de3cf45d227ad44645b22aa83b49f450', name: 'neocd_t.rom' },
+      { md5: '11526d58d4c524daef7d5d677dc6b004', name: 'neocd_z.rom' },
+      { md5: '5c2366f25ff92d71788468ca492ebeca', name: 'front-sp1.bin' },
+      { md5: '122aee210324c72e8a11116e6ef9c0d0', name: 'top-sp1.bin' },
+      { md5: 'f39572af7584cb5b3f70ae8cc848aba2', name: 'neocd.bin' },
+    ],
+    cores: ['neocd'],
+    fileExtensions: ['.chd'],
+    libretroName: 'SNK - Neo Geo CD',
+    manufacturer: 'SNK',
+    releaseDate: '1994-09-09',
+  },
+  atarijaguar: {
+    cores: ['virtualjaguar'],
+    fileExtensions: ['.j64', '.jag', '.zip'],
+    libretroName: 'Atari - Jaguar',
+    manufacturer: 'Atari',
+    releaseDate: '1993-11-23',
+  },
+  nds: {
+    cores: ['desmume2015'],
+    fileExtensions: ['.nds', '.zip'],
+    libretroName: 'Nintendo - Nintendo DS',
+    manufacturer: 'Nintendo',
+    releaseDate: '2004-11-21',
+  },
+  saturn: {
+    bioses: [{ md5: 'af5828fdff51384f99b3c4926be27762', name: 'saturn_bios.bin' }],
+    cores: ['yabause'],
+    fileExtensions: ['.chd', '.iso'],
+    libretroName: 'Sega - Saturn',
+    manufacturer: 'Sega',
+    releaseDate: '1994-11-22',
+  },
+} satisfies Record<string, ExtendedPlatform>
+
+function extendedPlatform(
+  { manufacturer, developer = manufacturer, releaseDate, ...platform }: ExtendedPlatform,
+  name: string,
+): BasePlatform {
+  return {
+    ...platform,
+    displayNameI18nKey: `platform.${name}`,
+    info: { developer, manufacturer, notesI18nKey: `platform.${name}Note`, releaseDate },
+  }
 }
 
 // This link can be used as a reference for the map, but they may be not identical.
@@ -546,6 +692,7 @@ const basePlatformMap = {
     },
     libretroName: 'Bandai - WonderSwan Color',
   },
+  ...mapValues(extendedPlatformMap, extendedPlatform),
 } satisfies Record<string, BasePlatform>
 
 export type PlatformName = keyof typeof basePlatformMap

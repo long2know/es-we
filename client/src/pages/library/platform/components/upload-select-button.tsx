@@ -1,29 +1,20 @@
 import { Button, type ButtonProps, DropdownMenu } from '#@/ui/index.ts'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { isUploadPlatform, platformMap, type PlatformName } from '#@/constants/platform.ts'
-import { libraryModeEnum } from '#@/api/models.ts'
-import { useGlobalLoaderData } from '#@/pages/hooks/use-global-loader-data.ts'
+import { platformMap, type PlatformName } from '#@/constants/platform.ts'
 import { getPlatformIcon } from '#@/utils/client/library.ts'
 import { DialogRoot } from '../../components/dialog-root.tsx'
-import { usePreference } from '../../hooks/use-preference.ts'
+import { useUploadPlatforms } from '../../hooks/use-upload-platforms.ts'
 import { UploadDialog } from './upload-dialog.tsx'
 
 export function UploadSelectButton({ variant = 'soft' }: Readonly<{ variant?: ButtonProps['variant'] }>) {
   const { t } = useTranslation()
-  const { currentUser, env } = useGlobalLoaderData()
-  const { preference } = usePreference()
+  const uploadPlatforms = useUploadPlatforms()
   const [key, setKey] = useState(Date.now)
   const [open, setOpen] = useState(false)
   const [selectedPlatform, setSelectedPlatform] = useState<PlatformName>()
-  const uploadPlatforms = preference.ui.platforms.filter((platform) => isUploadPlatform(platform))
 
-  if (
-    uploadPlatforms.length === 0 ||
-    currentUser?.libraryMode === libraryModeEnum.shared ||
-    (env.RETROASSEMBLY_RUN_TIME_ENABLE_SHARED_ROM_LIBRARY === 'true' &&
-      env.RETROASSEMBLY_RUN_TIME_SHARED_LIBRARY_ONLY === 'true')
-  ) {
+  if (!uploadPlatforms.length) {
     return null
   }
 
