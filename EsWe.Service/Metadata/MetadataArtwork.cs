@@ -158,6 +158,7 @@ internal sealed partial class MountedLibrary
     {
         CheckMetadataPolicy();
         if (ManualArtwork(rom, source)) return "manual";
+        CheckLegacyCatalog(rom, source);
         var names = CurrentCoverNames(rom, source);
         var selection = source["artworkMatch"] ?? source["catalogMatch"];
         if (AmigaSystem(rom.Platform) && names.Length > 0 && selection?["coverNames"] == null)

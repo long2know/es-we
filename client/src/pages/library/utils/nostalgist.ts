@@ -1,10 +1,22 @@
 import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js'
 import { isBrowser } from 'es-toolkit'
 import { Nostalgist } from 'nostalgist'
+import { isCoreName } from '#@/constants/core.ts'
 import { cdnHost } from '#@/utils/isomorphic/cdn.ts'
-import { extractPuaeCore } from './puae.ts'
+import { extractEmulatorJsCore, isEmulatorJsCore } from './emulatorjs.ts'
 
 const extractCache = new Map<string, ReturnType<typeof extractCore>>()
+const coreIntegrity = new Map([
+  ['ardens', 'sha256-Jf9CItvnXSxv7ZLMJ41TJ5/Y15oYCAF//UwZY6Jdy+U='],
+  ['geargrafx', 'sha256-lSC7WsEfzDthaRkvRoTuH2TlzNkLHiw/sRgj/dfytqU='],
+  ['neocd', 'sha256-UcmDqYMUijiVKK5UbfP6+acCJ7R3ntfjYZtCwGww+Pw='],
+  ['opera', 'sha256-F8vxrIBnYlnkO0JeQTANIzxeQGmPKeP6cUDLj0f6bP8='],
+  ['uzem', 'sha256-146z7mh5dq2bZEWNK9Ml3n2DRbpKPMHCK0+Rr3zXEd4='],
+  ['vecx', 'sha256-2r7lFQ3F1uDJRc/bD7PUROXp9uV1dPoiIvW1OjSGeKs='],
+  ['vice_x64', 'sha256-uKN0sl2EuW+P14/J8W0n6AatonON/Wcj5Ei35f4bH6Y='],
+  ['vice_x64sc', 'sha256-IeIKdMymFtahq0bXdM5ZVCskakJj5zF18CgH3Dba06M='],
+  ['vice_xvic', 'sha256-wVpAT6kKBowclWIFvF5tmtItHxWwVJH/1mwBHPlfFrg='],
+])
 
 function getCoreCDNUrl(core: string) {
   const externalCores = ['a5200', 'prosystem', 'stella2014', 'mupen64plus_next']
@@ -27,37 +39,38 @@ function getCoreCDNUrl(core: string) {
 }
 
 async function extractCore(core: string) {
-  if (core === 'puae') {
-    return await extractPuaeCore()
+  if (!isCoreName(core)) {
+    throw new Error('Unsupported emulator core')
+  }
+  if (isEmulatorJsCore(core)) {
+    return await extractEmulatorJsCore(core)
   }
   const url = getCoreCDNUrl(core)
-  const response = await fetch(url)
-  const blob = await response.blob()
-  const zipFileReader = new BlobReader(blob)
-  const zipReader = new ZipReader(zipFileReader)
-  const entries = await zipReader.getEntries()
-  const result: { js?: Blob; wasm?: Blob } = {}
-  await Promise.all(
-    entries.map(async (entry) => {
-      if (entry && !entry.directory) {
-        if (entry.filename.endsWith('.js')) {
-          result.js = await entry.getData?.(new BlobWriter('application/octet-stream'))
-        } else if (entry.filename.endsWith('.wasm')) {
-          result.wasm = await entry.getData?.(new BlobWriter('application/octet-stream'))
-        }
-      }
-    }),
-  )
-  if (!result.js || !result.wasm) {
-    throw new Error(`Failed to extract core files for ${core}`)
+  const integrity = coreIntegrity.get(core)
+  const response = await fetch(url, integrity ? { integrity, referrerPolicy: 'no-referrer' } : undefined)
+  if (!response.ok) {
+    throw new Error(`Failed to fetch ${core}: ${response.status}`)
   }
-  return result as { js: Blob; wasm: Blob }
+  const zipReader = new ZipReader(new BlobReader(await response.blob()))
+  try {
+    const entries = await zipReader.getEntries()
+    async function read(extension: string) {
+      const entry = entries.find(({ filename }) =>
+        integrity ? filename === `${core}_libretro.${extension}` : filename.endsWith(`.${extension}`),
+      )
+      if (!entry || entry.directory) throw new Error(`Missing ${extension} in ${core}`)
+      return await entry.getData(new BlobWriter('application/octet-stream'))
+    }
+    const [js, wasm] = await Promise.all([read('js'), read('wasm')])
+    return { js, wasm }
+  } finally {
+    await zipReader.close()
+  }
 }
 
 async function extractCoreWithCache(core: string) {
-  if (extractCache.has(core)) {
-    return extractCache.get(core) as ReturnType<typeof extractCore>
-  }
+  const cached = extractCache.get(core)
+  if (cached) return cached
   const promise = extractCore(core)
   extractCache.set(core, promise)
   try {

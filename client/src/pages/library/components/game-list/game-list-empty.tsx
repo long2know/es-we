@@ -6,6 +6,7 @@ import { routes } from '#@/pages/routes.ts'
 import { getPlatformIcon } from '#@/utils/client/library.ts'
 import { useMountedLibrary } from '../../hooks/use-mounted-library.ts'
 import { usePlatform } from '../../hooks/use-platform.ts'
+import { useUploadPlatforms } from '../../hooks/use-upload-platforms.ts'
 import { UploadButton } from '../../platform/components/upload-button.tsx'
 import { UploadSelectButton } from '../../platform/components/upload-select-button.tsx'
 import { HomeLinkButton } from './home-link-button.tsx'
@@ -15,6 +16,7 @@ export function GameListEmpty() {
   const { gameFilter } = useLoaderData<{ gameFilter?: string }>()
   const { pathname, search } = useLocation()
   const platform = usePlatform()
+  const uploadPlatforms = useUploadPlatforms()
   const { hideEmpty } = useMountedLibrary()
 
   const isLibrary = pathname === routes.libraryRoms || pathname === routes.libraryHome
@@ -45,14 +47,16 @@ export function GameListEmpty() {
               title: metadata.title,
             })}
           </div>
-          <div className='inline-flex items-center gap-1 text-(--gray-11)'>
-            <Trans
-              components={{
-                1: <UploadSelectButton variant='soft' />,
-              }}
-              i18nKey='empty.uploadRomsToGetStarted'
-            />
-          </div>
+          {uploadPlatforms.length ? (
+            <div className='inline-flex items-center gap-1 text-(--gray-11)'>
+              <Trans
+                components={{
+                  1: <UploadSelectButton variant='soft' />,
+                }}
+                i18nKey='empty.uploadRomsToGetStarted'
+              />
+            </div>
+          ) : null}
         </>
       ) : null}
 

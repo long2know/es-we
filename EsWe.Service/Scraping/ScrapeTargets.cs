@@ -21,13 +21,17 @@ internal sealed record ScrapeTarget(RomRow Rom, JsonObject Source, string Snapsh
             ? system : Rom.Platform;
         (int screenScraper, int gamesDb) = platform switch
         {
+            "3do" => (29, 25),
             "amiga" or "amiga600" or "amiga1200" => (64, 4911),
             "amigacd32" => (130, 4947),
             "arcade" => (75, 23),
+            "arduboy" => (263, 0),
             "atari2600" => (26, 22),
             "atari5200" => (40, 26),
             "atari7800" => (41, 27),
+            "atarijaguar" => (27, 28),
             "atarilynx" => (28, 4924),
+            "c64" => (66, 40),
             "cdtv" => (129, 0),
             "channelf" => (80, 4928),
             "colecovision" => (48, 31),
@@ -40,7 +44,9 @@ internal sealed record ScrapeTarget(RomRow Rom, JsonObject Source, string Snapsh
             "genesis" => (1, 18),
             "megadrive" or "md" => (1, 36),
             "n64" => (14, 3),
+            "nds" => (15, 8),
             "neogeo" => (142, 24),
+            "neogeocd" => (70, 4956),
             "nes" => (3, 7),
             "ngp" => (25, 4922),
             "ngpc" => (82, 4923),
@@ -48,12 +54,17 @@ internal sealed record ScrapeTarget(RomRow Rom, JsonObject Source, string Snapsh
             "pcengine" => (31, 34),
             "pcenginecd" => (114, 4955),
             "psx" => (57, 10),
+            "saturn" => (22, 17),
             "sega32x" => (19, 33),
+            "segacd" => (20, 21),
             "sg-1000" => (109, 4949),
             "sms" => (2, 35),
             "snes" => (4, 6),
             "supergrafx" => (105, 0),
+            "uzebox" => (216, 0),
             "vb" => (11, 4918),
+            "vectrex" => (102, 4939),
+            "vic20" => (73, 4945),
             "wonderswan" => (45, 4925),
             "wonderswancolor" => (46, 4926),
             _ => (0, 0)
@@ -77,7 +88,7 @@ internal sealed partial class MountedLibrary
         using var db = Db.Open();
         return db.Query<ScrapeSystem>($"""
             SELECT DISTINCT {ScrapeFolder} AS system, r.platform FROM roms r WHERE {ScrapeEligible} ORDER BY 1
-            """).Where(item => item.System is { Length: > 0 } && ResolvePlatform(item.System) == item.Platform).ToArray();
+            """).Where(item => item.System is { Length: > 0 } && ResolveIndexedPlatform(item.System, item.Platform) != null).ToArray();
     }
 
     internal string[] ScrapeIds(string? system)
@@ -100,7 +111,7 @@ internal sealed partial class MountedLibrary
         var source = MetadataSource(rom);
         var path = MediaPath(source);
         var system = path.Split('/', 2)[0];
-        if (MediaFileId(source) != rom.FileId || ResolvePlatform(system) != rom.Platform || !EsdeOverlayStore.SafePath(path))
+        if (MediaFileId(source) != rom.FileId || ResolveIndexedPlatform(system, rom.Platform) == null || !EsdeOverlayStore.SafePath(path))
             throw MetadataUnavailable();
         var snapshot = MatchSnapshot(rom);
         if (expected != null && snapshot != expected) throw MetadataStale();

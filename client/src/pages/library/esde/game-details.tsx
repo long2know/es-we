@@ -4,7 +4,7 @@ import { useRef, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Rom } from '#@/api/models.ts'
 import { cores, isCoreName } from '#@/constants/core.ts'
-import { platformMap } from '#@/constants/platform.ts'
+import { isExtendedPlatform, platformMap } from '#@/constants/platform.ts'
 import { Button, Dialog } from '#@/ui/index.ts'
 import { humanizeDate } from '#@/utils/isomorphic/misc.ts'
 import { useDate } from '../hooks/use-date.ts'
@@ -110,6 +110,9 @@ export function GameDetails({ close, launch, rom }: Readonly<GameDetailsProps>) 
               ) : null}
               <div className='col-span-full'><dt>{t('game.rom')}</dt><dd>{game.fileName}</dd></div>
             </dl>
+            {isExtendedPlatform(game.platform) ? (
+              <p className='mt-3 text-sm'>{t(platformMap[game.platform].info.notesI18nKey)}</p>
+            ) : null}
             {description ? <p className='esde-description'>{description}</p> : null}
           </div>
         </div>

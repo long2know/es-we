@@ -12,6 +12,24 @@ internal sealed partial class MountedLibrary
 
     private static bool AmigaSystem(string platform) => platform is "amiga" or "amiga600" or "amiga1200" or "amigacd32" or "cdtv";
 
+    // MSleuth has no identifiers for these platforms. The pinned Libretro picker
+    // and explicitly configured ES-DE scrapers have their own platform mappings.
+    private static readonly string[] CatalogOnlyPlatforms = PlatformRegistry.All.Values
+        .Where(platform => platform.OptInMount).Select(platform => platform.Name).ToArray();
+
+    private static void RequireIdentificationProvider(string platform)
+    {
+        if (CatalogOnlyPlatforms.Contains(platform))
+            throw new ApiError(422, "Automatic identification is unavailable for this system. Use Find match to select a title from its catalog.",
+                "metadata-unsupported");
+    }
+
+    private static void CheckLegacyCatalog(RomRow rom, JsonObject source)
+    {
+        if (rom.Platform == "pcengine" && LegacyPcEngineAlias(MediaPath(source).Split('/', 2)[0]))
+            throw UnsupportedCatalog();
+    }
+
     private static string CatalogPlatform(RomRow rom, JsonObject source)
     {
         var system = source["path"]!.GetValue<string>().Split('/', 2)[0].ToLowerInvariant();
@@ -71,9 +89,7 @@ internal sealed partial class MountedLibrary
     private string CheckCatalogSource(RomRow rom, JsonObject source)
     {
         CheckMetadataSource(rom, source);
-        if (rom.Platform == "pcengine" &&
-            source["path"]!.GetValue<string>().Split('/', 2)[0].ToLowerInvariant() is "pcenginecd" or "supergrafx")
-            throw UnsupportedCatalog();
+        CheckLegacyCatalog(rom, source);
         return CatalogPlatform(rom, source);
     }
 

@@ -124,8 +124,12 @@ internal static partial class Api
         if (rom.FileName != fileName || !KnownPlatform(rom.Platform) ||
             (!UploadPlatform(rom.Platform) && !Options(c).EnableSharedRomLibrary))
             throw new ApiError(404, "ROM not found");
-        redirect = !string.IsNullOrEmpty(id) && platform == "amiga" && rom.MountedSource != null && !UploadPlatform(rom.Platform)
-            ? LegacyAmigaPath(c, rom) : null;
+        redirect = !string.IsNullOrEmpty(id) && rom.MountedSource != null &&
+            (platform == "amiga" && PlatformRegistry.All[rom.Platform].AmigaVariant ||
+             platform == "pcengine" && MountedLibrary.LegacyPcEngineAlias(rom.Platform) &&
+             string.Equals(JsonNode.Parse(rom.MountedSource)?["path"]?.GetValue<string>().Split('/', 2)[0],
+                 rom.Platform, StringComparison.OrdinalIgnoreCase))
+            ? LegacyPlatformPath(c, rom) : null;
         if (rom.Platform != platform && redirect == null)
             throw new ApiError(404, "ROM not found");
         return rom;

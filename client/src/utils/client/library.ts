@@ -1,7 +1,7 @@
 import { capitalize, trim } from 'es-toolkit'
 import { parse } from 'goodcodes-parser'
 import { Nostalgist } from 'nostalgist'
-import { isAmigaPlatform, isMountedOnlyPlatform, isPlatformName, platformMap } from '../../constants/platform.ts'
+import { isAmigaPlatform, isExtendedPlatform, isPlatformName, platformMap } from '../../constants/platform.ts'
 import { withBasePath } from '../isomorphic/base-url.ts'
 import { getCDNUrl, getDemoFileURL, hasPinnedVersion, libretroThumbnailsHost } from '../isomorphic/cdn.ts'
 
@@ -74,8 +74,11 @@ function platformAsset(platform: string, group: string, extension: string) {
   if (platform === 'amiga') {
     return withBasePath(group === 'logos' ? '/assets/amiga-wordmark.svg' : '/assets/amiga-check.svg')
   }
-  if (isMountedOnlyPlatform(platform)) {
+  if (isAmigaPlatform(platform)) {
     return withBasePath(`/assets/amiga-models.svg#${platform}`)
+  }
+  if (isExtendedPlatform(platform)) {
+    return withBasePath(`/assets/mounted-systems.svg#${platform}`)
   }
   return getCDNUrl('arianrhodsandlot/retroassembly-assets', `platforms/${group}/${platform}.${extension}`)
 }

@@ -158,6 +158,7 @@ internal sealed partial class MountedLibrary(LibraryDb db, EsWeOptions options, 
                 _ = Sources;
                 if (!Options.SharedRomMetadataEnabled)
                     throw new ApiError(403, "Mounted metadata network access is disabled by server policy");
+                if (!artworkOnly && platform != null) RequireIdentificationProvider(platform);
             }
             if (_metadataJob.IsCompleted)
                 _metadataJob = EnrichAsync(platform, retryArtwork, artworkOnly, automatic, _stopping);

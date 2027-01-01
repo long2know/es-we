@@ -110,6 +110,47 @@ public sealed class Scraper
     }
 
     [Fact]
+    public async Task ExtendedCatalogRequestsUseSpecificSystemIdsAndStopBeforeUnsupportedLookups()
+    {
+        using var certificate = ProviderNetwork.LocalCertificate();
+        await using var provider = new LoopbackProvider(certificate);
+        var ids = new ConcurrentQueue<string>();
+        provider.App.MapGet("/api2/jeuRecherche.php", (HttpRequest request) =>
+        {
+            ids.Enqueue(request.Query["systemeid"].ToString());
+            return Results.NotFound();
+        });
+        provider.App.MapGet("/v1.1/Games/ByGameName", (HttpRequest request) =>
+        {
+            ids.Enqueue(request.Query["filter[platform]"].ToString());
+            return Results.NotFound();
+        });
+        await provider.App.StartAsync();
+        await using var site = Online(provider, certificate.RawData);
+        (string File, string ScreenId, string? GamesId)[] systems =
+        [
+            ("3do/Disc.iso", "29", "25"), ("arduboy/Game.hex", "263", null), ("atarijaguar/Game.jag", "27", "28"),
+            ("c64/Tape.tap", "66", "40"), ("vic20/Disk.d64", "73", "4945"), ("neogeocdjp/Disc.chd", "70", "4956"),
+            ("nds/Game.nds", "15", "8"), ("MegaCD/Disc.chd", "20", "21"), ("saturn/Disc.chd", "22", "17"),
+            ("SuperGrafx/Card.sgx", "105", null), ("TG-CD/Disc.chd", "114", "4955"),
+            ("vectrex/Game.bin", "102", "4939"), ("uzebox/Game.uze", "216", null)
+        ];
+        foreach (var system in systems) site.Source("roms/" + system.File, [1]);
+        await site.StartIndexedAsync();
+        using var http = site.Client();
+        foreach (var (file, screen, games) in systems)
+        {
+            var romId = (string)site.Sql("SELECT id FROM roms WHERE json_extract(mounted_source,'$.path')=$file", ("$file", file))!;
+            var lookup = new { romId, provider = Screen, query = "Signal" };
+            await http.Api("POST", Root + "search", lookup);
+            var result = await http.Api("POST", Root + "search", lookup with { provider = Games }, games == null ? 422 : 200);
+            if (games == null) Assert.Equal("scraper-unsupported", result.Text("code"));
+            Assert.Equal(games == null ? [screen] : new[] { screen, games }, ids.ToArray());
+            ids.Clear();
+        }
+    }
+
+    [Fact]
     public async Task ScreenLookupUsesVerifiedZipPayloadAndAppliesOnlySelectedUnprotectedAssets()
     {
         using var certificate = ProviderNetwork.LocalCertificate();

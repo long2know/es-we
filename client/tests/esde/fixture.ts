@@ -35,12 +35,13 @@ export const video = Buffer.from(
   'base64',
 )
 
+export function seed(path: string, data: Buffer | string) {
+  const file = join(process.argv[2], path)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, data, { flag: 'wx' })
+}
+
 if (import.meta.main) {
-  function seed(path: string, data: Buffer | string) {
-    const file = join(process.argv[2], path)
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, data, { flag: 'wx' })
-  }
   seed(`roms/Famicom/${stem}.nes`, cartridge)
   const second = createPaletteCartridge()
   second[second.length - 1] = 1

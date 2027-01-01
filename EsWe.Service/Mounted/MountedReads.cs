@@ -194,8 +194,9 @@ internal sealed partial class MountedLibrary
             IndexedDisc(connection, rom.Id, 1, MediaRevision(playlist));
             return new MountedFile(roots.Roms.PathFor(relative), MediaRevision(source), Content: bytes);
         }
-        if (playback && rom.Platform == "psx" && relative.EndsWith(".pbp", StringComparison.OrdinalIgnoreCase) &&
-            source["unsupportedReason"]?.GetValue<string>() is { } reason)
+        if (playback && source["unsupportedReason"]?.GetValue<string>() is { } reason &&
+            (rom.Platform == "psx" && relative.EndsWith(".pbp", StringComparison.OrdinalIgnoreCase) ||
+             PlatformRegistry.All.TryGetValue(rom.Platform, out var platform) && platform.OptInMount))
             throw new ApiError(422, reason);
         return VerifyMedia(source);
     }

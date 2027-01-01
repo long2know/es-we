@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useRevalidator } from 'react-router'
 import { coreDisplayNameMap, type CoreName, coreOptionsMap } from '#@/constants/core.ts'
-import { platformMap } from '#@/constants/platform.ts'
+import { isExtendedPlatform, platformMap } from '#@/constants/platform.ts'
 import { usePlatform } from '#@/pages/library/hooks/use-platform.ts'
 import { usePreference } from '#@/pages/library/hooks/use-preference.ts'
 import { getPlatformIcon } from '#@/utils/client/library.ts'
@@ -25,17 +25,20 @@ export function CoresSettings() {
   }
 
   const { core } = preference.emulator.platform[selectedPlatform]
+  const platform = platformMap[selectedPlatform]
   const fixedOptical = selectedPlatform === 'amigacd32' || selectedPlatform === 'cdtv'
-  const coreOptions = (coreOptionsMap[core] || []).filter(
+  // The Genesis and PicoDrive options are global cartridge settings, not Sega CD settings.
+  const coreOptions = (selectedPlatform === 'segacd' ? [] : coreOptionsMap[core] || []).filter(
     ({ name }) => !fixedOptical || (name !== 'puae_model' && name !== 'puae_kickstart'),
   )
-  const showReset = platformMap[selectedPlatform].cores.length > 0 && coreOptions.length > 0
+  const showReset = coreOptions.length > 0 || (isExtendedPlatform(selectedPlatform) && platform.cores.length > 1)
   const isPending = isLoading || state !== 'idle'
 
   async function updateCore(value: CoreName | null) {
     await update({
       emulator: {
-        core: value === null && (core !== 'puae' || selectedPlatform === 'amiga') ? { [core]: null } : undefined,
+        core: value === null && coreOptions.length && (core !== 'puae' || selectedPlatform === 'amiga')
+          ? { [core]: null } : undefined,
         platform: {
           [selectedPlatform]: {
             core: value,
@@ -92,7 +95,9 @@ export function CoresSettings() {
       </SettingsTitle>
 
       <Card>
-        {core !== 'puae' && <RewindSettings platform={selectedPlatform} />}
+        {isExtendedPlatform(selectedPlatform) ? (
+          <p className='px-6 text-sm'>{t(platform.info.notesI18nKey)}</p>
+        ) : core !== 'puae' ? <RewindSettings platform={selectedPlatform} /> : null}
 
         <BIOSOptions platform={selectedPlatform} />
 

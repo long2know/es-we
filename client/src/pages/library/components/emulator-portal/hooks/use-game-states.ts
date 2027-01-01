@@ -2,6 +2,7 @@ import type { Nostalgist } from 'nostalgist'
 import useSWRImmutable from 'swr/immutable'
 import useSWRMutation from 'swr/mutation'
 import { client, parseResponse } from '#@/api/client.ts'
+import { supportsSaveStates } from '#@/constants/core.ts'
 import { useShowGameOverlayContent } from '#@/pages/library/atoms.ts'
 import type { PlaylistPlayback } from '#@/pages/library/utils/mounted-playlist.ts'
 import { useEmulator } from './use-emulator.ts'
@@ -69,6 +70,7 @@ async function forceGetEmulatorThumbnail(emulator: Nostalgist, resolution: { wid
 
 export function useGameStates() {
   const { core, emulator, playlistPlayback, romId } = useEmulator()
+  const enabled = romId && supportsSaveStates(core)
   const [showGameOverlay] = useShowGameOverlayContent()
 
   const {
@@ -76,12 +78,12 @@ export function useGameStates() {
     isLoading: isStatesLoading,
     mutate: reloadStates,
   } = useSWRImmutable(
-    romId ? { endpoint: '/api/v1/roms/:id/states', query: { rom: romId, type: 'manual' } as const } : false,
+    enabled ? { endpoint: '/api/v1/roms/:id/states', query: { rom: romId, type: 'manual' } as const } : false,
     ({ query }) => parseResponse($get({ query })),
   )
 
   const { data: autoStates, mutate: reloadAutoStates } = useSWRImmutable(
-    romId ? { endpoint: '/api/v1/roms/:id/states', query: { rom: romId, type: 'auto' } as const } : false,
+    enabled ? { endpoint: '/api/v1/roms/:id/states', query: { rom: romId, type: 'auto' } as const } : false,
     ({ query }) => parseResponse($get({ query })),
     { dedupingInterval: 0, revalidateOnMount: true },
   )

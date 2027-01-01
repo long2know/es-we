@@ -13,6 +13,7 @@ import {
   type PlatformName,
 } from '#@/constants/platform.ts'
 import { usePreference } from '#@/pages/library/hooks/use-preference.ts'
+import { biosLabel, hasAlternativeBioses } from '#@/pages/library/utils/platform-firmware.ts'
 import { getFileMd5 } from '#@/utils/isomorphic/misc.ts'
 import { SettingsTitle } from '../settings-title.tsx'
 
@@ -24,6 +25,7 @@ export function BIOSOptions({ platform }: { readonly platform: PlatformName }) {
   const { bioses } = preference.emulator.platform[platform]
 
   const mountedOnly = isMountedOnlyPlatform(platform)
+  const alternatives = hasAlternativeBioses(platform)
   const optical = platform === 'cdtv' || platform === 'amigacd32'
   const expectedBioses = platformMap[platform].bioses?.filter(({ name }) => {
     if (platform === 'amigacd32') {
@@ -78,7 +80,7 @@ export function BIOSOptions({ platform }: { readonly platform: PlatformName }) {
   }
 
   function getBiosStatusText(bios: { name: string; required?: boolean }) {
-    if (isBiosUploaded(bios)) {
+    if (isBiosUploaded(bios) || alternatives) {
       return ''
     }
     if (optical || bios.required) {
@@ -160,12 +162,14 @@ export function BIOSOptions({ platform }: { readonly platform: PlatformName }) {
               </Button>
             </div>
           )}
-          <div className='gap-1 text-xs'>
-            <span className='opacity-80'>{t('bios.expectedFile', { count: expectedBioses.length })}</span>
+          <div className='gap-1 text-xs wrap-anywhere'>
+            <span className='opacity-80'>
+              {alternatives ? t('bios.oneOf') : t('bios.expectedFile', { count: expectedBioses.length })}{' '}
+            </span>
             {expectedBioses.map((bios, index) => (
               <span className='mr-1' key={bios.name}>
                 <span className={getBiosClassName(bios)}>
-                  <b>{bios.name}</b> {getBiosStatusText(bios)}
+                  <b>{biosLabel(bios.name)}</b> {getBiosStatusText(bios)}
                 </span>
                 <span className='opacity-80'>{index < expectedBioses.length - 1 ? ',' : ''}</span>
               </span>

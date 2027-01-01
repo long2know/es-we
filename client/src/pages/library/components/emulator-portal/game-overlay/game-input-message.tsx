@@ -1,6 +1,7 @@
 import { capitalize, compact } from 'es-toolkit'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { isExtendedPlatform } from '#@/constants/platform.ts'
 import { useGamepadMapping } from '#@/pages/library/hooks/use-gamepad-mapping.ts'
 import { useGamepads } from '#@/pages/library/hooks/use-gamepads.ts'
 import { useInputMapping } from '#@/pages/library/hooks/use-input-mapping.ts'
@@ -8,6 +9,11 @@ import { usePreference } from '#@/pages/library/hooks/use-preference.ts'
 import { useRom } from '#@/pages/library/hooks/use-rom.ts'
 import { useEmulatorSession } from '../emulator-session-provider.tsx'
 import { GameInputMessageItem } from './game-input-message-item.tsx'
+
+function shortcut(binding: string | undefined, label: string) {
+  if (!binding) return null
+  return <GameInputMessageItem keyNames={binding.split(/\s+\+\s/u)}>{label}</GameInputMessageItem>
+}
 
 export function GameInputMessage() {
   const { t } = useTranslation()
@@ -18,15 +24,32 @@ export function GameInputMessage() {
   const { activeEmulator } = useEmulatorSession()
   const rom = useRom()
   const puae = activeEmulator?.core === 'puae'
-  if (puae && (connected || activeEmulator.options.retroarchCoreConfig?.puae_joyport !== 'joystick')) {
+  const pause = shortcut(connected ? gamepadMapping.$pause : keyboardMapping.$pause, t('emulator.pause'))
+  if (rom.platform === 'nds') {
     return (
-      <GameInputMessageItem keyNames={connected ? gamepadMapping.$pause.split(/\s+\+\s/u) : [keyboardMapping.$pause]}>
-        {t('emulator.pause')}
-      </GameInputMessageItem>
+      <>
+        <GameInputMessageItem>{t(connected ? 'emulator.dsPad' : 'emulator.dsStylus')}</GameInputMessageItem>
+        {pause}
+      </>
     )
+  }
+  if (rom.platform === 'c64' || rom.platform === 'vic20') {
+    return (
+      <>
+        {shortcut(connected ? 'Select' : keyboardMapping.input_player1_select, t('emulator.viceKeyboard'))}
+        {shortcut(connected ? 'B' : keyboardMapping.input_player1_b, t('emulator.viceFire'))}
+        {shortcut(connected ? 'X' : keyboardMapping.input_player1_x, t('emulator.viceSpace'))}
+        {shortcut(connected ? 'Start' : keyboardMapping.input_player1_start, t('emulator.viceReturn'))}
+        {pause}
+      </>
+    )
+  }
+  if (puae && (connected || activeEmulator.options.retroarchCoreConfig?.puae_joyport !== 'joystick')) {
+    return pause
   }
   const rewindEnabled =
     !puae &&
+    !isExtendedPlatform(rom.platform) &&
     !activeEmulator?.playlistPlayback &&
     !activeEmulator?.inGameSave &&
     (rom ? preference.emulator.platform[rom.platform].rewindEnabled : true)

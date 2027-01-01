@@ -13,9 +13,16 @@ internal static partial class Api
     {
         if (emulator["platform"] is not JsonObject platforms)
             return;
-        foreach (var (_, settings) in platforms)
+        foreach (var (name, settings) in platforms)
         {
-            if (settings is not JsonObject platform || platform["bioses"] is not JsonArray bioses)
+            if (settings is not JsonObject platform)
+                continue;
+            if (PlatformRegistry.All.TryGetValue(name, out var definition) && definition.MountedOnly)
+            {
+                platform.Remove("bioses");
+                continue;
+            }
+            if (platform["bioses"] is not JsonArray bioses)
                 continue;
             for (var i = bioses.Count - 1; i >= 0; i--)
             {
@@ -38,7 +45,7 @@ internal static partial class Api
                 continue;
             var shared = mounted.Bioses(platform.Name);
             var merged = shared.DeepClone().AsArray();
-            var personal = platform.MountedOnly ? amiga : options["bioses"] as JsonArray;
+            var personal = platform.AmigaVariant ? amiga : platform.MountedOnly ? null : options["bioses"] as JsonArray;
             if (personal is not null)
             {
                 foreach (var bios in personal.OfType<JsonObject>())

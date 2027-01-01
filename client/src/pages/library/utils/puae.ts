@@ -2,8 +2,8 @@ import { attemptAsync } from 'es-toolkit'
 import type { Nostalgist } from 'nostalgist'
 import { mountedFilePrefix, type MountedPlaylist } from '#@/constants/mounted-library.ts'
 import { amigaComputerBioses } from '#@/constants/platform.ts'
-import { cdnHost } from '#@/utils/isomorphic/cdn.ts'
 import { getFileMd5 } from '#@/utils/isomorphic/misc.ts'
+import { openUnpacker, runtimeAsset } from './emulatorjs.ts'
 import { getFileUrl } from './file.ts'
 import { readPuaeBytes, readWHDArchive } from './puae-archive.ts'
 import { installPuaeControls } from './puae-controls.ts'
@@ -16,71 +16,6 @@ import {
   puaeConfig,
 } from './puae-media.ts'
 import { maxPuaeCDSize, maxPuaeHardfileSize, preparePuaeStorage } from './puae-storage.ts'
-
-interface Unpacker {
-  callMain: (args: string[]) => number
-  FS: {
-    readFile: (name: string) => Uint8Array<ArrayBuffer>
-    writeFile: (name: string, data: Uint8Array) => void
-  }
-}
-
-async function runtimeAsset(path: string, integrity: string) {
-  const response = await fetch(new URL(path, cdnHost), { integrity, referrerPolicy: 'no-referrer' })
-  if (!response.ok) {
-    throw new Error(`Failed to fetch PUAE runtime asset: ${response.status}`)
-  }
-  return await response.arrayBuffer()
-}
-
-async function openUnpacker(stdout?: (byte: number) => void) {
-  const [script, wasmBinary] = await Promise.all([
-    runtimeAsset('npm/7z-wasm@1.2.0/7zz.es6.js', 'sha256-8gEMuNc0yscpCisnJ4sw8rvNDTVPkAFztMrWt9Rqdno='),
-    runtimeAsset('npm/7z-wasm@1.2.0/7zz.wasm', 'sha256-4Wxpl+LqqJV1wN0fMFB0vmKcP02HJGJE03/RnevIooU='),
-  ])
-  const url = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }))
-  try {
-    const {
-      default: unpack,
-    }: {
-      default: (args: {
-        locateFile: () => string
-        stdout?: (byte: number) => void
-        wasmBinary: ArrayBuffer
-      }) => Promise<Unpacker>
-    } = await import(/* @vite-ignore */ url)
-    return await unpack({ locateFile: () => '7zz.wasm', stdout, wasmBinary })
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
-
-export async function extractPuaeCore() {
-  const [archive, { callMain, FS }] = await Promise.all([
-    runtimeAsset(
-      'npm/@emulatorjs/core-puae@4.2.3/puae-wasm.data',
-      'sha256-i1jXdiRMZQyHLcqvhpOi11/ZKlIZxyUM9b5fUXsR8bU=',
-    ),
-    openUnpacker(),
-  ])
-  FS.writeFile('core.7z', new Uint8Array(archive))
-  if (callMain(['x', 'core.7z', 'puae_libretro.js', 'puae_libretro.wasm'])) {
-    throw new Error('Could not unpack PUAE')
-  }
-  // Expose the same Emscripten entry and cleanup hooks Nostalgist uses for ES modules.
-  const js = new TextDecoder()
-    .decode(FS.readFile('puae_libretro.js'))
-    .replace(
-      'readyPromiseResolve(Module)',
-      'readyPromiseResolve({ Module, AL, Browser, JSEvents, stackSave, stackRestore, exit: _emscripten_force_exit })',
-    )
-  const adapter =
-    '\nexport function getEmscripten({ Module }) { Module.parent = Module.canvas; return EJS_Runtime(Module) }'
-  return {
-    js: new Blob([js, adapter], { type: 'text/javascript' }),
-    wasm: new Blob([FS.readFile('puae_libretro.wasm')], { type: 'application/wasm' }),
-  }
-}
 
 async function decodeLha(archive: Uint8Array, output: Uint8Array) {
   let written = 0

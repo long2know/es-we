@@ -162,6 +162,86 @@ public sealed class MountedRestore
     }
 
     [Fact]
+    public async Task LegacyPcEngineAliasesWaitForExplicitScanThenKeepIdentityEditsHistoryAndHiddenState()
+    {
+        await using var site = new TestSite(mounted: true) { Prefix = "/games" };
+        site.Source("roms/SuperGrafx/Shelf/Old.pce", [1]);
+        site.Source("roms/SuperGrafx/Hidden.pce", [2]);
+        site.Source("roms/pcenginecd/Disc.chd", [3]);
+        site.Source("roms/tg16/Base.pce", [4]);
+        site.Source("roms/amiga1200/Set.m3u/Set (Disk 1 of 2).adf", [5]);
+        site.Source("roms/amiga1200/Set.m3u/Set (Disk 2 of 2).adf", [6]);
+        site.Source("gamelists/pcenginecd/gamelist.xml",
+            "<gameList><game><path>./Disc.cue</path><name>From desktop</name></game></gameList>"u8.ToArray());
+        site.Source("media/pcenginecd/covers/Disc.png", Png);
+        await site.StartIndexedAsync();
+        using var original = site.Client();
+        var card = (await original.Page("/library/platform/supergrafx")).Rom("Shelf/Old.pce");
+        var disc = (await original.Page("/library/platform/pcenginecd")).Rom("Disc.chd");
+        var id = card.Text("id");
+        await original.Api("PATCH", $"roms/{id}", Form(("gameName", "Personal correction")));
+        var cover = (await original.Api("POST", $"roms/{id}/boxart", Upload("cover.png", Png, null))).GetString()!;
+        await original.Api("POST", "favorites", new { romId = id });
+        await site.StopAsync();
+
+        site.Sql("""
+            UPDATE roms SET platform='pcengine' WHERE platform IN ('supergrafx', 'pcenginecd');
+            UPDATE roms SET status=0 WHERE file_name='Hidden.pce';
+            UPDATE roms SET game_name='Stale HuCard match', mounted_source=json_set(mounted_source,
+                '$.metadata','ready', '$.unsupportedReason','Not a cartridge') WHERE file_name='Disc.chd';
+            INSERT INTO launch_records (id,user_id,rom_id,core,platform,created_at,updated_at)
+                VALUES ('prior','owner',$id,'mednafen_pce_fast','pcengine',1,1);
+            INSERT INTO user_preferences (id,user_id,ui,created_at,updated_at)
+                VALUES ('prior','owner','{"platforms":["amiga","pcengine"]}',1,1);
+            """, ("$id", id));
+        site.Source("roms/nds/New.nds", [7]);
+        var before = site.SourceSnapshot();
+        await site.StartIndexedAsync();
+        using var http = site.Client();
+        Assert.Empty((await http.Page("/library/platform/nds")).GetProperty("roms").EnumerateArray());
+        Assert.Equal("pcengine", (await http.Get($"roms/{id}")).Text("platform"));
+        Assert.Equal("Not a cartridge", (await http.Get($"roms/{disc.Text("id")}")).GetProperty("mountedSource").Text("unsupportedReason"));
+        var selection = new[] { "amiga", "pcengine", "amiga1200" };
+        (await http.Get("preference")).GetProperty("ui").GetProperty("platforms").Is(selection);
+
+        await http.Api("POST", "mounted-library");
+        (await http.Get("preference")).GetProperty("ui").GetProperty("platforms").Is(selection);
+        var baseGames = await http.Get("roms");
+        Assert.Equal(2, baseGames.GetProperty("roms").GetArrayLength());
+        Assert.Equal("pcengine", baseGames.Rom("Base.pce").Text("platform"));
+        Assert.Equal("amiga1200", baseGames.Rom("Set.m3u/Set.m3u").Text("platform"));
+        var hidden = (await http.Get("mounted-library/hidden")).Single();
+        Assert.Equal("supergrafx", hidden.Text("platform"));
+        await http.Error("GET", $"roms/{hidden.Text("id")}", 404, "ROM not found");
+        await http.Api("POST", "preference", new { ui = new { platforms = new[] { "supergrafx", "pcenginecd", "nds" } } });
+        var games = await http.Get("roms");
+        Assert.Equal("nds", games.Rom("New.nds").Text("platform"));
+        var updated = games.Rom("Shelf/Old.pce");
+        Assert.Equal(id, updated.Text("id"));
+        Assert.Equal(card.Text("fileId"), updated.Text("fileId"));
+        Assert.Equal("Personal correction", updated.Text("gameName"));
+        Assert.Equal(cover, updated.Text("gameBoxartFileIds"));
+        await http.Bytes(FileUrl(cover), Png);
+        var history = (await http.Get("launch_records")).GetProperty("roms").Single();
+        Assert.Equal(id, history.Text("id"));
+        Assert.Equal("supergrafx", history.Text("platform"));
+        Assert.True(history.GetProperty("isFavorite").GetBoolean());
+        var migrated = games.Rom("Disc.chd");
+        Assert.Equal(disc.Text("id"), migrated.Text("id"));
+        Assert.Equal("pcenginecd", migrated.Text("platform"));
+        Assert.False(migrated.GetProperty("mountedSource").TryGetProperty("unsupportedReason", out _));
+        Assert.Equal("From desktop", migrated.Text("gameName"));
+        await http.Bytes(Cover(migrated), Png);
+        var old = $"/library/platform/pcengine/rom/Shelf%2FOld.pce?rom_id={id}";
+        var current = old.Replace("/pcengine/", "/supergrafx/");
+        (await http.Page(old)).Is(new { redirect = site.Prefix + current });
+        await http.Redirect(old[1..], site.Prefix + current);
+        Assert.Equal("geargrafx", (await http.Page(current)).Text("core"));
+        await http.Page(old.Replace("/pcengine/", "/amiga/"), 404);
+        Assert.Equal(before, site.SourceSnapshot());
+    }
+
+    [Fact]
     public async Task RestoreKeepsGroupedDiscsAndRechecksRevisionsOnReadWithoutRewritingUnchangedRows()
     {
         await using var site = new TestSite(mounted: true);

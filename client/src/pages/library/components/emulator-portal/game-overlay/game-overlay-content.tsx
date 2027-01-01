@@ -2,6 +2,8 @@ import { noop } from 'es-toolkit'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
+import { supportsSaveStates } from '#@/constants/core.ts'
+import { isExtendedPlatform, platformMap } from '#@/constants/platform.ts'
 import { useIsDemo } from '#@/pages/library/hooks/use-demo.ts'
 import { useRomCover } from '#@/pages/library/hooks/use-rom-cover.ts'
 import { useRom } from '#@/pages/library/hooks/use-rom.ts'
@@ -32,7 +34,7 @@ export function GameOverlayContent() {
   const goodcodes = getRomGoodcodes(rom)
   const { data: cover } = useRomCover(rom)
   const isDemo = useIsDemo()
-  const { emulator, isFullscreen, playlistPlayback, toggleFullscreen } = useEmulator()
+  const { core, emulator, isFullscreen, playlistPlayback, toggleFullscreen } = useEmulator()
 
   useEffect(() => {
     const status = emulator?.getStatus()
@@ -71,9 +73,12 @@ export function GameOverlayContent() {
             <div className='game-overlay-buttons flex flex-col gap-5 lg:flex-row'>
               <GameOverlayButtons />
             </div>
+            {isExtendedPlatform(rom.platform) ? (
+              <p className='px-2 text-sm text-white/80'>{t(platformMap[rom.platform].info.notesI18nKey)}</p>
+            ) : null}
             <InGameSaveControls />
             {playlistPlayback ? <GameDiscs playback={playlistPlayback} /> : null}
-            {isDemo ? null : <GameStates />}
+            {isDemo || !supportsSaveStates(core) ? null : <GameStates />}
           </div>
 
           <div className='h-4 w-full bg-linear-to-b from-transparent to-black text-transparent lg:h-32' />

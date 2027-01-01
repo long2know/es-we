@@ -19,7 +19,7 @@ internal static partial class Api
         });
     }
 
-    internal static string LegacyAmigaPath(HttpContext c, RomRow rom)
+    internal static string LegacyPlatformPath(HttpContext c, RomRow rom)
     {
         // Match generatePath: preserve URL path punctuation, not embedded slashes or literal percent escapes.
         var path = new PathString("/" + rom.FileName.Replace("%", "%25")).ToUriComponent();

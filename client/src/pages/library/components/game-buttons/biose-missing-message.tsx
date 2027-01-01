@@ -1,20 +1,36 @@
 import { Button, Callout, Tooltip } from '#@/ui/index.ts'
 import { Trans, useTranslation } from 'react-i18next'
 import { metadata } from '#@/constants/metadata.ts'
+import { type Bios, isMountedOnlyPlatform, platformMap } from '#@/constants/platform.ts'
 import { useSettingsDialogOpen, useSettingsDialogTabName } from '#@/pages/library/atoms.ts'
+import { useRom } from '#@/pages/library/hooks/use-rom.ts'
+import { biosLabel, hasAlternativeBioses } from '#@/pages/library/utils/platform-firmware.ts'
 
 interface BioseMissingMessageProps {
-  bioses: {
-    md5?: string
-    name: string
-    required?: boolean
-  }[]
+  bioses: Bios[]
 }
 
 export function BioseMissingMessage({ bioses }: Readonly<BioseMissingMessageProps>) {
   const { t } = useTranslation()
+  const { platform } = useRom()
   const [, setSettingsDialogOpen] = useSettingsDialogOpen()
   const [, setSettingsDialogTabName] = useSettingsDialogTabName()
+  if (isMountedOnlyPlatform(platform)) {
+    const alternatives = hasAlternativeBioses(platform) && bioses.length > 1
+    return (
+      <Callout.Root>
+        <Callout.Icon>
+          <span className='icon-[mdi--lock] size-5' />
+        </Callout.Icon>
+        <Callout.Text className='wrap-anywhere text-(--colorNeutralForeground1)'>
+          {t(alternatives ? 'bios.mountedAlternative' : 'bios.mountedRequired', {
+            biosList: bioses.map(({ name }) => biosLabel(name)).join(', '),
+            platform: t(platformMap[platform].displayNameI18nKey),
+          })}
+        </Callout.Text>
+      </Callout.Root>
+    )
+  }
   const tooltipContent = t(
     'A BIOS file is a copy of the operating system used by the hardware that we are emulating. Some emulators need BIOS files in order to correctly emulate hardware and/or software as needed by the content. {{title}} does not share any copyrighted system files or game content. You must provide your own BIOS and content in accordance with your local laws as applicable.',
     { title: metadata.title },

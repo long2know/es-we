@@ -3,18 +3,20 @@ import { clsx } from 'clsx'
 import { attemptAsync } from 'es-toolkit'
 import { type MouseEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useRevalidator } from 'react-router'
+import { generatePath, useRevalidator } from 'react-router'
 import { getMountedCatalogPlatform } from '#@/constants/mounted-library.ts'
-import { isAmigaPlatform, platformMap } from '#@/constants/platform.ts'
+import { isAmigaPlatform, isExtendedPlatform, platformMap } from '#@/constants/platform.ts'
 import type { GameCorePreference } from '#@/api/models.ts'
 import { useLaunchButton } from '#@/pages/library/atoms.ts'
 import { useEmulator } from '#@/pages/library/components/emulator-portal/hooks/use-emulator.ts'
 import { useFocusIndicator } from '#@/pages/library/hooks/use-focus-indicator.ts'
 import { useRom } from '#@/pages/library/hooks/use-rom.ts'
 import { getFileUrl } from '#@/pages/library/utils/file.ts'
+import { routes } from '#@/pages/routes.ts'
 import { LaunchButton } from '../../platform/rom/components/launch-button.tsx'
 import { EmulatorPortal } from '../emulator-portal/emulator-portal.tsx'
 import { EmulatorSessionProvider } from '../emulator-portal/emulator-session-provider.tsx'
+import { NavigatableLink } from '../navigatable-link.tsx'
 import { BioseMissingMessage } from './biose-missing-message.tsx'
 import { GameCoreSelect } from './game-core-select.tsx'
 import { needsLaunchGesture, useLaunchError, useMissingBioses, useUnsupportedReason } from './launch-checks.ts'
@@ -24,12 +26,13 @@ export function GameButtons({ gameCorePreference }: Readonly<{ gameCorePreferenc
   const { t } = useTranslation()
   const [isChangingCore, setIsChangingCore] = useState(false)
   const unsupportedReason = useUnsupportedReason()
+  const missingBioses = useMissingBioses()
 
   const platformName = t(platformMap[rom.platform].displayNameI18nKey)
 
   if (unsupportedReason) {
     return (
-      <Callout.Root>
+      <Callout.Root role='alert'>
         <Callout.Icon>
           <span className='icon-[mdi--warning]' />
         </Callout.Icon>
@@ -41,7 +44,13 @@ export function GameButtons({ gameCorePreference }: Readonly<{ gameCorePreferenc
   return (
     <EmulatorSessionProvider>
       <div>
-        <GameButtonsContent isChangingCore={isChangingCore} />
+        {missingBioses.length ? (
+          <div role='alert'>
+            <BioseMissingMessage bioses={missingBioses} />
+          </div>
+        ) : (
+          <GameButtonsContent isChangingCore={isChangingCore} />
+        )}
         {gameCorePreference ? (
           <div className='mt-3'>
             <GameCoreSelect
@@ -53,7 +62,9 @@ export function GameButtons({ gameCorePreference }: Readonly<{ gameCorePreferenc
             />
           </div>
         ) : null}
-        {isAmigaPlatform(rom.platform) || ['psx', 'n64'].includes(rom.platform) ? (
+        {isExtendedPlatform(rom.platform) ? (
+          <p className='mt-2 text-sm opacity-75'>{t(platformMap[rom.platform].info.notesI18nKey)}</p>
+        ) : isAmigaPlatform(rom.platform) || ['psx', 'n64'].includes(rom.platform) ? (
           <div className='mt-1 text-sm opacity-60'>
             {t('platform.emulationExperimental', { platform: platformName })}
             {getMountedCatalogPlatform(rom.platform, rom.mountedSource?.path) === 'amigacd32' ? (
@@ -69,21 +80,21 @@ export function GameButtons({ gameCorePreference }: Readonly<{ gameCorePreferenc
 
 function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boolean }>) {
   const { t } = useTranslation()
+  const { platform } = useRom()
   const { state: revalidationState } = useRevalidator()
   const {
     error,
     isPreparing,
     launch,
-    playlistStartFailed,
+    startFailure,
     prepare,
     resumeState: state,
-    setPlaylistStartFailed,
+    setStartFailure,
   } = useEmulator()
   const [, setLaunchButton] = useLaunchButton()
   const { syncStyle } = useFocusIndicator()
   const isPending = isPreparing || isChangingCore || revalidationState !== 'idle'
-  const missingBioses = useMissingBioses()
-  const launchError = useLaunchError(error, playlistStartFailed)
+  const launchError = useLaunchError(error, startFailure === 'playlist')
 
   function handleClickCommon(event: MouseEvent<HTMLButtonElement>) {
     const button = event.currentTarget
@@ -117,16 +128,12 @@ function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boole
 
   async function handleClickRetry() {
     if (!isPending) {
-      setPlaylistStartFailed(false)
+      setStartFailure()
       await attemptAsync(prepare)
     }
   }
 
-  if (missingBioses?.length) {
-    return <BioseMissingMessage bioses={missingBioses} />
-  }
-
-  if (!isPending && (error || playlistStartFailed)) {
+  if (!isPending && (error || startFailure)) {
     return (
       <div
         className='flex min-h-16 w-full items-center justify-center gap-2 rounded bg-(--accent-3) p-2 lg:w-80'
@@ -134,10 +141,15 @@ function GameButtonsContent({ isChangingCore }: Readonly<{ isChangingCore: boole
       >
         <span className='icon-[mdi--warning-decagram] shrink-0' />
         <span className='text-sm opacity-60'>{launchError}</span>
-        <Button onClick={handleClickRetry} size='1' type='button'>
+        <Button autoFocus={startFailure === 'platform'} data-sn-enabled onClick={handleClickRetry} size='1' type='button'>
           <span className='icon-[mdi--reload]' />
           {t('common.retry')}
         </Button>
+        {startFailure === 'platform' ? (
+          <Button asChild size='1' variant='ghost'>
+            <NavigatableLink to={generatePath(routes.libraryPlatform, { platform })}>{t('common.back')}</NavigatableLink>
+          </Button>
+        ) : null}
       </div>
     )
   }

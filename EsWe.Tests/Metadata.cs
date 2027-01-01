@@ -42,6 +42,48 @@ public sealed class Metadata
     }
 
     [Fact]
+    public async Task ExtendedMountsUseTheirOwnCatalogOnlyOnRequestAndNeverSendUnrecognizedPlatformsToMsleuth()
+    {
+        using var certificate = ProviderNetwork.LocalCertificate();
+        await using var provider = new LoopbackProvider(certificate);
+        var requests = new ConcurrentQueue<string>();
+        provider.App.MapGet("/libretro/libretro-database/90601bff67dba7057381292f17e08ed2cecbd6dc/rdb/{file}", (string file) =>
+        {
+            requests.Enqueue(file);
+            return Results.Bytes(Convert.FromBase64String(Catalog), "application/octet-stream");
+        });
+        provider.App.MapPost("/api/v1/metadata/{operation}", (string operation) =>
+        {
+            requests.Enqueue(operation);
+            return Results.NotFound();
+        });
+        await provider.App.StartAsync();
+        await using var site = new TestSite(mounted: true) { ProviderCertificate = certificate.RawData };
+        site.Settings["SHARED_ROM_METADATA_ENABLED"] = "true";
+        site.Settings["MSLEUTH_HOST"] = provider.Origin + "/";
+        site.Source("roms/SuperGrafx/Card.pce", [1]);
+        site.Source("roms/tg-cd/Disc.chd", [2]);
+        var before = site.SourceSnapshot();
+        await site.StartIndexedAsync();
+        using var http = site.Client();
+        var batch = await http.Api("POST", "mounted-library/metadata", new { });
+        Assert.Equal(0, batch.GetProperty("metadata").GetProperty("total").GetInt32());
+        Assert.Empty(requests);
+        foreach (var platform in new[] { "supergrafx", "pcenginecd" })
+        {
+            var game = (await http.Page($"/library/platform/{platform}")).GetProperty("roms").Single();
+            var path = $"roms/{game.Text("id")}";
+            var denied = await http.Api("POST", path + "/identify", new { name = "Signal" }, 422);
+            Assert.Equal("metadata-unsupported", denied.Text("code"));
+            await http.Api("POST", "mounted-library/metadata", new { platform }, 422);
+            var search = await http.Get(path + "/match?query=signal");
+            Assert.Equal(Title, search.GetProperty("candidates").Single().Text("name"));
+        }
+        Assert.Equal(["NEC - PC Engine SuperGrafx.rdb", "NEC - PC Engine CD - TurboGrafx-CD.rdb"], requests.ToArray());
+        Assert.Equal(before, site.SourceSnapshot());
+    }
+
+    [Fact]
     public async Task JobsIdentifyZipPayloadAndSeparateProviderMatchesFromCoverRepairAndManualEdits()
     {
         using var certificate = ProviderNetwork.LocalCertificate();

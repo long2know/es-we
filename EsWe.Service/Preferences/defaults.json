@@ -236,6 +236,84 @@
         "core": "mednafen_wswan",
         "rewindEnabled": true,
         "shader": "inherit"
+      },
+      "supergrafx": {
+        "bioses": [],
+        "core": "geargrafx",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "vectrex": {
+        "bioses": [],
+        "core": "vecx",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "segacd": {
+        "bioses": [],
+        "core": "genesis_plus_gx",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "pcenginecd": {
+        "bioses": [],
+        "core": "mednafen_pce_fast",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "arduboy": {
+        "bioses": [],
+        "core": "ardens",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "uzebox": {
+        "bioses": [],
+        "core": "uzem",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "c64": {
+        "bioses": [],
+        "core": "vice_x64sc",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "vic20": {
+        "bioses": [],
+        "core": "vice_xvic",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "3do": {
+        "bioses": [],
+        "core": "opera",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "neogeocd": {
+        "bioses": [],
+        "core": "neocd",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "atarijaguar": {
+        "bioses": [],
+        "core": "virtualjaguar",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "nds": {
+        "bioses": [],
+        "core": "desmume2015",
+        "rewindEnabled": false,
+        "shader": "inherit"
+      },
+      "saturn": {
+        "bioses": [],
+        "core": "yabause",
+        "rewindEnabled": false,
+        "shader": "inherit"
       }
     },
     "shader": "",
