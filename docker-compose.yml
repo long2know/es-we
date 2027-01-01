@@ -32,6 +32,15 @@ services:
       EsWe__EsdeMediaDirectory: "${ESWE_ESDE_MEDIA_DIRECTORY:-${RETROASSEMBLY_RUN_TIME_ESDE_MEDIA_DIRECTORY:-}}"
       EsWe__BaseUrl: "${ESWE_BASE_URL:-${BASE_URL:-/}}"
 
+      EsWe__ScraperProvider: "${ESWE_SCRAPER_PROVIDER:-}"
+      EsWe__ScraperLanguage: "${ESWE_SCRAPER_LANGUAGE:-}"
+      EsWe__ScraperRegion: "${ESWE_SCRAPER_REGION:-}"
+      EsWe__ScreenScraperDevId: "${ESWE_SCREEN_SCRAPER_DEV_ID:-}"
+      EsWe__ScreenScraperDevPassword: "${ESWE_SCREEN_SCRAPER_DEV_PASSWORD:-}"
+      EsWe__ScreenScraperUser: "${ESWE_SCREEN_SCRAPER_USER:-}"
+      EsWe__ScreenScraperPassword: "${ESWE_SCREEN_SCRAPER_PASSWORD:-}"
+      EsWe__TheGamesDbApiKey: "${ESWE_THE_GAMES_DB_API_KEY:-}"
+
       EsWe__AuthMode: "${ESWE_AUTH_MODE:-${RETROASSEMBLY_RUN_TIME_AUTH_MODE:-default}}"
       EsWe__AuthentikAdminUid: "${ESWE_AUTHENTIK_ADMIN_UID:-${RETROASSEMBLY_RUN_TIME_AUTHENTIK_ADMIN_UID:-}}"
       EsWe__AuthentikLogoutUrl: "${ESWE_AUTHENTIK_LOGOUT_URL:-${RETROASSEMBLY_RUN_TIME_AUTHENTIK_LOGOUT_URL:-}}"

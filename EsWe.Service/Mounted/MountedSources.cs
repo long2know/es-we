@@ -12,7 +12,9 @@ internal sealed record MountedFile(string Path, string Revision, string? Content
             var stream = MountedFs.OpenRead(Path);
             try
             {
-                if (MountedFs.Stat(stream).Revision != Revision)
+                var stat = MountedFs.Stat(stream);
+                Root?.CheckMount(stat);
+                if (stat.Revision != Revision)
                     throw new ApiError(409, "Mounted file changed; rescan the mounted library before loading");
                 return stream;
             }
@@ -31,6 +33,14 @@ internal sealed record MountedFile(string Path, string Revision, string? Content
 
 internal sealed record MountedRoot(string Directory, string Identity)
 {
+    internal ulong? MountId { get; init; }
+
+    internal void CheckMount(MountedStat stat)
+    {
+        if (MountId != null && stat.MountId != MountId)
+            throw new IOException("Unexpected mount inside ES-DE overlay");
+    }
+
     internal static MountedRoot Create(string path, IEnumerable<string> writable)
     {
         if (!Path.IsPathFullyQualified(path))
@@ -50,6 +60,7 @@ internal sealed record MountedRoot(string Directory, string Identity)
     internal void AssertAvailable()
     {
         var info = MountedFs.Stat(Directory);
+        CheckMount(info);
         if (!info.IsDirectory || !info.Readable || !info.Executable || info.Identity != Identity)
             throw new IOException("Mounted source is unavailable or changed");
     }
@@ -63,7 +74,17 @@ internal sealed record MountedRoot(string Directory, string Identity)
     internal FileStream Open(string relative)
     {
         AssertAvailable();
-        return MountedFs.OpenRead(PathFor(relative));
+        var stream = MountedFs.OpenRead(PathFor(relative));
+        try
+        {
+            if (MountId != null) CheckMount(MountedFs.Stat(stream));
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
     }
 
     internal MountedFile Verify(string relative, string revision)

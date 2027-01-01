@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useRevalidator } from 'react-router'
 import useSWRMutation from 'swr/mutation'
 import { client, type InferRequestType, parseResponse } from '#@/api/client.ts'
+import { EsdeTools } from '#@/pages/library/esde/tools.tsx'
 import { useMountedLibrary } from '#@/pages/library/hooks/use-mounted-library.ts'
 import { SettingsTitle } from './settings-title.tsx'
 
@@ -127,7 +128,10 @@ export function RomMetadataSettings() {
 
   return (
     <div className='flex flex-col gap-6'>
-      <p className='text-sm opacity-70'>{t('mountedLibrary.sharedDescription')}</p>
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        <p className='text-sm opacity-70'>{t('mountedLibrary.sharedDescription')}</p>
+        <EsdeTools />
+      </div>
       {error || requestError ? (
         <Callout.Root color='red' role='alert'>
           <Callout.Text>{error ? t('mountedLibrary.loadFailed') : requestError}</Callout.Text>

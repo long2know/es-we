@@ -18,10 +18,10 @@ internal sealed partial class MountedLibrary
     private const string MissingPlaylist = "Mounted playlist not found";
     private const string MissingDisc = "Mounted playlist disc not found";
 
-    private static RomRow? IndexedFile(SqliteConnection connection, string fileId) =>
+    private static RomRow? IndexedFile(SqliteConnection connection, string fileId, SqliteTransaction? transaction = null) =>
         connection.QuerySingleOrDefault<RomRow>($"""
             SELECT id, file_id, platform, mounted_source FROM roms r WHERE r.file_id = @FileId AND {ActiveMounted}
-            """, new { FileId = fileId });
+            """, new { FileId = fileId }, transaction);
 
     private static string MediaPath(JsonObject source) =>
         source["path"]?.GetValue<string>() ?? throw new ApiError(503, SourceUnavailable);
@@ -53,9 +53,10 @@ internal sealed partial class MountedLibrary
         }
     }
 
-    private static void AssertMember(SqliteConnection connection, string platform, JsonObject disc)
+    private static void AssertMember(SqliteConnection connection, string platform, JsonObject disc,
+        SqliteTransaction? transaction = null)
     {
-        var member = IndexedFile(connection, MediaFileId(disc));
+        var member = IndexedFile(connection, MediaFileId(disc), transaction);
         if (member == null || member.Platform != platform) throw new ApiError(404, MissingDisc);
         var current = ReadSource(member);
         if (current["unsupportedReason"] != null || MediaPath(current) != MediaPath(disc))
@@ -64,7 +65,7 @@ internal sealed partial class MountedLibrary
             throw new ApiError(409, "Mounted playlist disc changed; rescan the mounted library");
     }
 
-    private byte[] CurrentInferred(SqliteConnection connection, JsonObject source)
+    private byte[] CurrentInferred(SqliteConnection connection, JsonObject source, SqliteTransaction? transaction = null)
     {
         var path = MediaPath(source);
         var directory = Path.GetDirectoryName(path);
@@ -86,15 +87,15 @@ internal sealed partial class MountedLibrary
             throw new ApiError(409, "Mounted playlist changed; rescan the mounted library before loading");
         var platform = ResolvePlatform(path[..path.IndexOf('/')]);
         if (platform == null || !HasAmigaPlaylists(platform)) throw new ApiError(404, MissingPlaylist);
-        foreach (var disc in discs) AssertMember(connection, platform, disc!.AsObject());
+        foreach (var disc in discs) AssertMember(connection, platform, disc!.AsObject(), transaction);
         return Encoding.UTF8.GetBytes(string.Join('\n', names) + "\n");
     }
 
-    private void AssertSourceRevision(SqliteConnection connection, JsonObject source)
+    private void AssertSourceRevision(SqliteConnection connection, JsonObject source, SqliteTransaction? transaction = null)
     {
         if (source["playlist"]?["inferred"]?.GetValue<bool>() == true)
         {
-            CurrentInferred(connection, source);
+            CurrentInferred(connection, source, transaction);
             return;
         }
         VerifyMedia(source);

@@ -8,7 +8,7 @@ using Microsoft.Win32.SafeHandles;
 namespace EsWe.Service;
 
 internal readonly record struct MountedStat(
-    ulong Device, ulong Inode, long Size, Int128 ModifiedNs, Int128 ChangedNs, uint Links, ushort Mode)
+    ulong Device, ulong Inode, long Size, Int128 ModifiedNs, Int128 ChangedNs, uint Links, ushort Mode, ulong MountId)
 {
     internal bool IsDirectory => (Mode & 0xf000) == 0x4000;
     internal bool IsRegular => (Mode & 0xf000) == 0x8000;
@@ -41,6 +41,7 @@ internal static class MountedFs
         [FieldOffset(120)] public uint ModifiedFraction;
         [FieldOffset(136)] public uint Major;
         [FieldOffset(140)] public uint Minor;
+        [FieldOffset(144)] public ulong MountId;
     }
 
     [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
@@ -92,7 +93,7 @@ internal static class MountedFs
     internal static MountedStat Stat(string absolutePath) => ReadStat(CurrentDirectory, absolutePath, 0x100);
     internal static MountedStat Stat(FileStream stream) => Stat(stream.SafeFileHandle);
 
-    private static MountedStat Stat(SafeFileHandle handle)
+    internal static MountedStat Stat(SafeFileHandle handle)
     {
         var result = ReadStat(handle.DangerousGetHandle().ToInt32(), "", 0x1000);
         GC.KeepAlive(handle);
@@ -102,7 +103,8 @@ internal static class MountedFs
     private static MountedStat ReadStat(int directory, string name, int flags)
     {
         if (name.Contains('\0')) throw new IOException("Invalid mounted source path");
-        if (StatAt(directory, name, flags, 0x7ff, out var info) != 0)
+        // Request STATX_MNT_ID as well: bind mounts can share a device with application data.
+        if (StatAt(directory, name, flags, 0x17ff, out var info) != 0)
             throw Error(Marshal.GetLastPInvokeError());
         if ((info.Mask & 0x3c7) != 0x3c7)
             throw new IOException("Mounted filesystem did not return file identity and revision");
@@ -111,7 +113,8 @@ internal static class MountedFs
                      ((minor & 0xffffff00) << 12) | (minor & 0xff);
         return new MountedStat(device, info.Inode, info.Size,
             (Int128)info.ModifiedSeconds * 1_000_000_000 + info.ModifiedFraction,
-            (Int128)info.ChangedSeconds * 1_000_000_000 + info.ChangedFraction, info.Links, info.Mode);
+            (Int128)info.ChangedSeconds * 1_000_000_000 + info.ChangedFraction, info.Links, info.Mode,
+            (info.Mask & 0x1000) != 0 ? info.MountId : device);
     }
 
     // Resolve each component relative to an already pinned directory. A path

@@ -4,11 +4,30 @@ using System.Text.RegularExpressions;
 
 namespace EsWe.Service;
 
+internal sealed record EsdeAsset(string Kind, string Extension, byte[] Content)
+{
+    internal static int MaxBytes(string kind) => kind switch
+    {
+        "manuals" => 64 * 1024 * 1024,
+        "videos" => 256 * 1024 * 1024,
+        "covers" or "3dboxes" or "miximages" or "screenshots" or "marquees" => 16 * 1024 * 1024,
+        _ => 0
+    };
+
+    internal bool IsValid() => Content.Length > 0 && Content.Length <= MaxBytes(Kind) &&
+        EsdeIndex.MediaType(Kind, Extension) != null &&
+        EsdeIndex.ValidSignature(Extension, Content.AsSpan(0, Math.Min(Content.Length, 256)));
+}
+
+internal sealed record EsdeWriteResult(string[] Written, string[] Skipped);
+
 internal sealed partial class EsdeIndex
 {
     private static readonly string[] MediaKinds = ["covers", "3dboxes", "miximages", "screenshots", "videos", "manuals", "marquees"];
-    private sealed record IndexedMedia(Game Game, string Kind, string Relative, string Revision);
+    private sealed record IndexedMedia(Game Game, string Kind, MountedRoot Root, string Relative, string Revision,
+        bool Overlay, IndexedMedia? Source);
     private readonly Dictionary<string, IndexedMedia> mediaFiles = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string FileId, string Kind), string?> overlayTargets = [];
 
     internal string? RomId(string fileId) => mediaFiles.GetValueOrDefault(fileId)?.Game.FileId;
 
@@ -23,11 +42,11 @@ internal sealed partial class EsdeIndex
 
     internal MountedFile? Resolve(string fileId)
     {
-        if (roots.Media == null || !mediaFiles.TryGetValue(fileId, out var media))
+        if (!mediaFiles.TryGetValue(fileId, out var media))
             return null;
         try
         {
-            return CheckMedia(roots.Media, media.Kind, media.Relative, media.Revision);
+            return CheckMedia(media.Root, media.Kind, media.Relative, media.Revision);
         }
         catch (Exception error) when (SourceError(error))
         {
@@ -42,7 +61,7 @@ internal sealed partial class EsdeIndex
         return $"mounted/esde/{digest}{Path.GetExtension(relative).ToLowerInvariant()}";
     }
 
-    private static string? MediaType(string kind, string extension) => kind switch
+    internal static string? MediaType(string kind, string extension) => kind switch
     {
         "manuals" => extension == ".pdf" ? "application/pdf" : null,
         "videos" => extension switch { ".mp4" => "video/mp4", ".webm" => "video/webm", _ => null },
@@ -55,7 +74,7 @@ internal sealed partial class EsdeIndex
         }
     };
 
-    private static bool ValidSignature(string extension, ReadOnlySpan<byte> bytes) => extension switch
+    internal static bool ValidSignature(string extension, ReadOnlySpan<byte> bytes) => extension switch
     {
         ".jpg" or ".jpeg" => bytes is [0xff, 0xd8, 0xff, ..],
         ".png" => bytes is [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ..],
@@ -78,23 +97,25 @@ internal sealed partial class EsdeIndex
         var count = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
         var extension = Path.GetExtension(relative).ToLowerInvariant();
         if (stat.Links != 1 || MountedFs.Stat(stream) != stat ||
+            root.MountId != null && stat.Size > EsdeAsset.MaxBytes(kind) ||
             MediaType(kind, extension) is not { } type || !ValidSignature(extension, header[..count]))
             throw new InvalidDataException("Invalid ES-DE media");
         return new MountedFile(root.PathFor(relative), revision, type) { Root = root };
     }
 
-    private void MatchMedia(MountedRoot root, SystemGames system)
+    internal string MediaTarget(string fileId, string system, string stem, EsdeAsset asset)
     {
-        var names = new Dictionary<string, Game?>(system.Stems, StringComparer.Ordinal);
-        foreach (var (relative, game) in system.Paths)
-        {
-            if (game?.PlaylistRevision != null)
-                AddUnique(names, relative, game);
-        }
+        var path = $"{system}/{asset.Kind}/{stem}";
+        if (overlayTargets.TryGetValue((fileId, asset.Kind), out var target))
+            path = target ?? throw new InvalidDataException("Ambiguous ES-DE media target");
+        return path + asset.Extension;
+    }
 
+    private void MatchMedia(MountedRoot? source, MountedRoot? overlay, SystemGames system)
+    {
         // Only descend into folders that can lead to a unique title.
         var directories = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (relative, game) in names)
+        foreach (var (relative, game) in system.Stems)
         {
             if (game == null)
                 continue;
@@ -106,6 +127,22 @@ internal sealed partial class EsdeIndex
         var invalid = false;
         foreach (var kind in MediaKinds)
         {
+            var selected = new Dictionary<Game, IndexedMedia>();
+            if (source != null) Collect(source, kind, false, selected);
+            if (overlay != null) Collect(overlay, kind, true, selected);
+            foreach (var (game, file) in selected)
+            {
+                var id = MediaId(file.Root, game, file.Relative, file.Revision);
+                mediaFiles[id] = file;
+                var media = Entry(game)["media"] ??= new JsonArray();
+                media.AsArray().Add(new JsonObject { ["fileId"] = id, ["kind"] = kind });
+            }
+        }
+        if (invalid)
+            warnings.Add($"ES-DE {system.Name}: skipped invalid or unreadable media");
+
+        void Collect(MountedRoot root, string kind, bool isOverlay, Dictionary<Game, IndexedMedia> selected)
+        {
             var matches = new Dictionary<Game, string?>();
             var pending = new Stack<string>();
             pending.Push("");
@@ -116,12 +153,14 @@ internal sealed partial class EsdeIndex
                 try
                 {
                     root.AssertAvailable();
-                    foreach (var (name, stat) in MountedFs.ListDirectory(root.PathFor(folder)))
+                    var path = root.PathFor(folder);
+                    if (isOverlay) root.CheckMount(MountedFs.Stat(path));
+                    foreach (var (name, stat) in MountedFs.ListDirectory(path))
                     {
                         if (stat.IsDirectory && directories.Contains(prefix + name))
                             pending.Push(prefix + name);
                         else if (stat.IsRegular &&
-                            names.GetValueOrDefault(prefix + Path.GetFileNameWithoutExtension(name)) is { } game &&
+                            system.Stems.GetValueOrDefault(prefix + Path.GetFileNameWithoutExtension(name)) is { } game &&
                             MediaType(kind, Path.GetExtension(name).ToLowerInvariant()) != null)
                             AddUnique(matches, game, $"{folder}/{name}");
                     }
@@ -135,15 +174,14 @@ internal sealed partial class EsdeIndex
 
             foreach (var (game, relative) in matches)
             {
+                if (isOverlay) overlayTargets[(game.FileId, kind)] = relative == null ? null : Stem(relative);
                 if (relative == null)
                     continue;
                 try
                 {
                     var file = CheckMedia(root, kind, relative);
-                    var id = MediaId(root, game, relative, file.Revision);
-                    mediaFiles[id] = new(game, kind, relative, file.Revision);
-                    var media = Entry(game)["media"] ??= new JsonArray();
-                    media.AsArray().Add(new JsonObject { ["fileId"] = id, ["kind"] = kind });
+                    selected[game] = new(game, kind, root, relative, file.Revision, isOverlay,
+                        selected.GetValueOrDefault(game));
                 }
                 catch (Exception error) when (SourceError(error))
                 {
@@ -151,7 +189,5 @@ internal sealed partial class EsdeIndex
                 }
             }
         }
-        if (invalid)
-            warnings.Add($"ES-DE {system.Name}: skipped invalid or unreadable media");
     }
 }

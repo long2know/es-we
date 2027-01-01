@@ -20,6 +20,7 @@
 **/*.sqlite*
 EsWe.Service/data/
 EsWe.Service/wwwroot/
+client/tests/
 **/[Bb]in/
 **/[Oo]bj/
 **/node_modules/

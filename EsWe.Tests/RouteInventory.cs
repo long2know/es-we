@@ -7,8 +7,8 @@ public sealed class InventorySite : IAsyncLifetime
     public Task DisposeAsync() => Site.DisposeAsync().AsTask();
 }
 
-// All 55 method/path pairs from d00c8483 src/api/routes, plus the XML and page
-// routes. These cases exercise the negative path. The domain tests also exercise
+// All 55 method/path pairs from d00c8483 src/api/routes, plus XML, page, scraper
+// and ES-DE export routes. These cases exercise the negative path. Domain tests exercise
 // real successful calls, so a catch-all auth error cannot stand in for a route.
 public sealed class RouteInventory(InventorySite fixture) : IClassFixture<InventorySite>
 {
@@ -39,6 +39,15 @@ public sealed class RouteInventory(InventorySite fixture) : IClassFixture<Invent
     [InlineData("POST", "mounted-library/hidden/:id/restore", 400)]
     [InlineData("POST", "mounted-library/metadata", 400)]
     [InlineData("POST", "mounted-library/artwork", 400)]
+    [InlineData("GET", "mounted-library/scraper/settings", 400)]
+    [InlineData("PATCH", "mounted-library/scraper/settings", 400)]
+    [InlineData("POST", "mounted-library/scraper/search", 400)]
+    [InlineData("GET", "mounted-library/scraper/preview/:id", 400)]
+    [InlineData("POST", "mounted-library/scraper/apply", 400)]
+    [InlineData("POST", "mounted-library/scraper/jobs", 400)]
+    [InlineData("GET", "mounted-library/scraper/jobs/:id/events", 400)]
+    [InlineData("GET", "mounted-library/esde/diff", 400)]
+    [InlineData("GET", "mounted-library/esde/export.zip", 400)]
     [InlineData("GET", "preference", 400)]
     [InlineData("POST", "preference", 400)]
     [InlineData("PUT", "preference/roms/:id/core", 400)]

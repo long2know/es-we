@@ -3,6 +3,7 @@ import { clsx } from 'clsx'
 import { useTranslation } from 'react-i18next'
 import { useGlobalLoaderData } from '#@/pages/hooks/use-global-loader-data.ts'
 import { useSettingsDialogTabName } from '#@/pages/library/atoms.ts'
+import { useDialogGamepad } from '#@/pages/library/esde/use-dialog-gamepad.ts'
 import { DialogRoot } from '../../../dialog-root.tsx'
 import { EmulatingSettings } from './emulating-settings/emulating-settings.tsx'
 import { GeneralSettings } from './general-settings/general-settings.tsx'
@@ -18,10 +19,11 @@ const settingsTabs = [
   { content: GeneralSettings, iconClass: 'icon-[mdi--cog]', name: 'general' },
 ]
 
-export function SettingsDialog({ onOpenChange, ...props }: Readonly<Dialog.RootProps>) {
+export function SettingsDialog({ esde, onOpenChange, ...props }: Readonly<Dialog.RootProps & { esde?: boolean }>) {
   const { t } = useTranslation()
   const { env } = useGlobalLoaderData()
   const [tabName, setTabName] = useSettingsDialogTabName()
+  const dialogId = useDialogGamepad(Boolean(esde && props.open), () => handleOpenChange(false))
   const availableTabs = settingsTabs.filter(
     (tab) => tab.name !== 'romMetadata' || env.RETROASSEMBLY_RUN_TIME_ENABLE_SHARED_ROM_LIBRARY === 'true',
   )
@@ -38,7 +40,12 @@ export function SettingsDialog({ onOpenChange, ...props }: Readonly<Dialog.RootP
 
   return (
     <DialogRoot {...props} onOpenChange={handleOpenChange}>
-      <Dialog.Content aria-describedby={undefined} className='lg:w-5xl!' maxWidth='calc(100vw - var(--space-8))'>
+      <Dialog.Content
+        aria-describedby={undefined}
+        className='lg:w-5xl!'
+        data-esde-dialog={esde ? dialogId : undefined}
+        maxWidth='calc(100vw - var(--space-8))'
+      >
         <Dialog.Title className='flex items-center gap-2'>
           <span className='icon-[mdi--cog]' />
           {t('nav.settings')}

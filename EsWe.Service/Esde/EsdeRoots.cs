@@ -6,15 +6,16 @@ internal sealed partial class EsdeIndex
 {
     // A missing conventional bind stays disabled until restart. A replacement
     // mount must not silently take the place of one validated at startup.
-    private sealed record Roots(MountedRoot? Gamelists, MountedRoot? Media);
+    private sealed record Roots(MountedRoot? Gamelists, MountedRoot? Media, EsdeOverlayStore Overlay);
     private static readonly ConditionalWeakTable<EsWeOptions, Roots> StartupRoots = new();
 
     internal static void ValidateRoots(EsWeOptions options) => StartupRoots.GetValue(options, Configure);
 
     private static Roots Configure(EsWeOptions options)
     {
+        var overlay = new EsdeOverlayStore(options);
         if (MountedSources.From(options) is not { } mounted)
-            return new(null, null);
+            return new(null, null, overlay);
 
         var data = MountedFs.Canonical(options.DataDirectory, allowMissing: true);
         var storage = MountedFs.Canonical(options.StorageDirectory.Length == 0
@@ -32,7 +33,7 @@ internal sealed partial class EsdeIndex
             try
             {
                 var writable = new List<string> { storage };
-                if (!useDefault || !allowDataChild)
+                if (!allowDataChild || Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) != conventional)
                     writable.Add(data);
                 if (database != data)
                     writable.Add(database);
@@ -53,8 +54,23 @@ internal sealed partial class EsdeIndex
 
         var gamelists = Validate(options.EsdeGamelistsDirectory,
             Path.GetFullPath(Path.Combine(options.DataDirectory, "esde-gamelists")), allowDataChild: true);
-        var media = Validate(options.EsdeMediaDirectory, "/app/emulation/storage/downloaded_media");
-        return new(gamelists, media);
+        var media = Validate(options.EsdeMediaDirectory, EsdeOverlayStore.DefaultSourceMedia);
+        return new(gamelists, media, overlay);
+    }
+
+    internal EsdeOverlayStore Overlay => roots.Overlay;
+
+    private MountedRoot? OverlayRoot(string folder)
+    {
+        try
+        {
+            return Overlay.Root(folder);
+        }
+        catch (Exception error) when (SourceError(error))
+        {
+            warnings.Add($"ES-DE {folder} overlay unavailable or unsafe; skipped this scan");
+            return null;
+        }
     }
 
     private MountedRoot? Available(MountedRoot? root, string label)

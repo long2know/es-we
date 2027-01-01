@@ -36,7 +36,7 @@ export function SearchModal() {
   }
 
   const handleToggle = useEffectEvent(() => {
-    if (launched) {
+    if (launched || document.querySelector('[role="dialog"], [role="alertdialog"]')) {
       return
     }
 
@@ -62,7 +62,7 @@ export function SearchModal() {
   const handleGamepadPress = useEffectEvent(({ button }: { button: number }) => {
     if (`${button}` === gamepad.input_player1_select_btn) {
       handleToggle()
-    } else if (`${button}` === cancelButton) {
+    } else if (showSearchModal && `${button}` === cancelButton) {
       handleClose()
     }
   })

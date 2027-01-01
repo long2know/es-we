@@ -7,6 +7,8 @@ import { DeviceInfo } from '../components/device-info/device-info.tsx'
 import { GameListMain } from '../components/game-list-main.tsx'
 import LibraryLayout from '../components/library-layout/library-layout.tsx'
 import { PageStats } from '../components/page-stats.tsx'
+import { BrowsePage } from '../esde/browse-page.tsx'
+import { useBrowseMode } from '../esde/browse-state.ts'
 import { useIsDemo } from '../hooks/use-demo.ts'
 import { PlatformBackground } from './components/platform-background.tsx'
 import { PlatformGameFilter } from './components/platform-game-filter.tsx'
@@ -17,9 +19,14 @@ export default function PlatformPage() {
   const { favorite, gameFilter, pagination, platform, roms } = useLoaderData<typeof loader>()
   const gameLabel = t('common.game', { count: pagination.total })
   const isDemo = useIsDemo()
+  const { view } = useBrowseMode()
 
   if (!platformMap[platform]) {
     return <>{t('error.notFoundCode')}</>
+  }
+
+  if (view) {
+    return <BrowsePage view={view} />
   }
 
   if (!gameFilter && pagination.current > 1 && roms.length === 0) {
@@ -27,7 +34,7 @@ export default function PlatformPage() {
   }
 
   return (
-    <LibraryLayout>
+    <LibraryLayout browse>
       <PlatformBackground />
 
       <div className='relative'>

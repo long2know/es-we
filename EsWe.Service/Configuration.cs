@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace EsWe.Service;
 
 public sealed class EsWeOptions
@@ -25,6 +27,14 @@ public sealed class EsWeOptions
     public bool SharedRomMetadataEnabled { get; set; } = true;
     public string MsleuthHost { get; set; } = "https://msleuth.arianrhodsandlot.workers.dev/";
     public string MsleuthFallbackHost { get; set; } = "https://msleuth.fly.dev/";
+    public string ScraperProvider { get; set; } = "screenscraper";
+    public string ScraperLanguage { get; set; } = "en";
+    public string ScraperRegion { get; set; } = "us";
+    [JsonIgnore] public string ScreenScraperDevId { get; set; } = "";
+    [JsonIgnore] public string ScreenScraperDevPassword { get; set; } = "";
+    [JsonIgnore] public string ScreenScraperUser { get; set; } = "";
+    [JsonIgnore] public string ScreenScraperPassword { get; set; } = "";
+    [JsonIgnore] public string TheGamesDbApiKey { get; set; } = "";
 
     public string AuthMode { get; set; } = "default";
     public string AuthentikAdminUid { get; set; } = "";

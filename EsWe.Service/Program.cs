@@ -37,8 +37,13 @@ public partial class Program
         builder.Services.AddHttpClient();
         builder.Services.AddHttpClient("mounted-metadata").ConfigurePrimaryHttpMessageHandler(() =>
             new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.All });
+        // Both scraper APIs authenticate with query parameters.
+        builder.Services.AddHttpClient("scraper").RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
+            new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.All });
         builder.Services.AddSingleton<MountedLibrary>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<MountedLibrary>());
+        builder.Services.AddSingleton<Scraper>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Scraper>());
         builder.Services.Configure<FormOptions>(form => form.MultipartBodyLengthLimit = long.MaxValue);
         Api.AddAuth(builder, options);
 

@@ -7,6 +7,8 @@ internal static partial class Api
     internal static void MapMountedLibrary(RouteGroupBuilder api)
     {
         var mounted = api.MapGroup("/mounted-library");
+        MapEsdeOverlay(mounted);
+        MapScraper(mounted);
         mounted.MapGet("", (MountedLibrary library) => Results.Json(library.Status()));
         mounted.MapPost("", async (MountedLibrary library) => Results.Json(await library.RescanAsync()));
         mounted.MapPatch("", UpdateMountedSettings);
