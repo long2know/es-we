@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent } from 'react'
+import { useEffectEvent, useLayoutEffect } from 'react'
 import { useEmulatorLaunched } from '../atoms.ts'
 
 const buttons = [
@@ -45,24 +45,28 @@ export function useEsdeGamepad(enabled: boolean, onAction: (action: BrowseAction
   const [launched] = useEmulatorLaunched()
   const dispatch = useEffectEvent(onAction)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled || launched || !navigator.getGamepads) {
       return
     }
 
     // A button held through a route change or modal transition is not a new press.
     let previous = readGamepad()
+    let confirmedHold = false
     let repeatAt = Infinity
     let frame: number
     function poll(now: number) {
       const action = readGamepad()
-      const repeat = action === 'up' || action === 'down' || action === 'left' || action === 'right'
-      if (action && (action !== previous || (repeat && now >= repeatAt))) {
-        repeatAt = now + (action === previous ? 115 : 420)
+      const unchanged = action === previous
+      const direction = action === 'up' || action === 'down' || action === 'left' || action === 'right'
+      // A stalled frame can span the entire repeat delay. Confirm the hold on a separate sample first.
+      if (action && (!unchanged || (direction && confirmedHold && now >= repeatAt))) {
+        repeatAt = now + (unchanged ? 115 : 420)
         if (!document.hidden) {
           dispatch(action)
         }
       }
+      confirmedHold = unchanged
       previous = action
       frame = requestAnimationFrame(poll)
     }

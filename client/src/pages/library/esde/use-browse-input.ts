@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { useLocation, useNavigate, useNavigation } from 'react-router'
 import type { RomsPagination } from '#@/api/models.ts'
 import { routes } from '#@/pages/routes.ts'
@@ -108,7 +108,9 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
 
   function move(action: BrowseAction) {
     const items = Array.from(root.current?.querySelectorAll<HTMLElement>('.esde-choice') ?? [])
-    const current = items.findIndex((item) => item.ariaCurrent === 'true')
+    // Focus is synchronous; another input can arrive before React commits aria-current.
+    const focused = items.findIndex((item) => item === document.activeElement)
+    const current = focused >= 0 ? focused : items.findIndex((item) => item.ariaCurrent === 'true')
     if (current < 0 || blocked) {
       return
     }
@@ -197,7 +199,7 @@ export function useBrowseInput(view: GameView | 'system', selection?: string, pa
     }
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController()
     document.addEventListener('keydown', handleKey, { signal: controller.signal })
     return () => controller.abort()

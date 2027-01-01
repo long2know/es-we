@@ -67,15 +67,16 @@ function installPad() {
   Object.defineProperty(navigator, 'getGamepads', { value: () => [pad, null, null, null] })
 }
 
-async function pressPad(page: Page, button: number) {
-  await page.evaluate(async index => {
+async function pressPad(page: Page, button: number, state: 'tap' | 'down' | 'up' = 'tap') {
+  await page.evaluate(async ({ index, state }) => {
     const pad = navigator.getGamepads()[0]!
-    for (const pressed of [true, false]) {
+    for (const pressed of state === 'tap' ? [true, false] : [state === 'down']) {
       Object.assign(pad.buttons[index], { pressed, touched: pressed, value: Number(pressed) })
       Object.assign(pad, { timestamp: performance.now() })
-      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      // Poll once per edge. Holding across two slow frames can trigger directional repeat.
+      if (state === 'tap') await new Promise<number>(resolve => requestAnimationFrame(resolve))
     }
-  }, button)
+  }, { index: button, state })
 }
 
 async function browse(page: Page, game: Rom) {
@@ -85,11 +86,13 @@ async function browse(page: Page, game: Rom) {
   await page.getByTestId('esde-toggle').click()
   const system = page.locator('[data-testid=esde-system][aria-current=true]')
   await expect(page.getByTestId('esde-system')).toHaveCount(2)
+  await expect(system).toBeFocused()
   const first = await system.getAttribute('data-platform')
   await page.keyboard.press('ArrowRight')
   await expect(system).toHaveAttribute('data-platform', first === 'nes' ? 'gb' : 'nes')
   await pressPad(page, 14)
   await expect(system).toHaveAttribute('data-platform', first!)
+  await expect(system).toBeFocused()
   if (first !== 'nes') await page.keyboard.press('ArrowRight')
   await expect(system).toHaveAttribute('data-platform', 'nes')
   await pressPad(page, 0)
@@ -268,6 +271,47 @@ async function previewChanges(page: Page) {
   await playing(clip)
   expect(await clip.evaluate((item: HTMLVideoElement) => item.currentSrc)).toBe(new URL(mediaFile(rom, 'videos'), base).href)
 }
+
+test('carousel keeps mixed-input focus across a stale scroll end and a stalled frame @scrape', async ({ page }) => {
+  await account(page.request, 'login')
+  await indexed(page.request, true)
+  await page.clock.install()
+  await page.addInitScript(installPad)
+  await page.goto('library')
+  await page.getByTestId('esde-toggle').click()
+  const systems = page.getByTestId('esde-system')
+  await expect(systems).toHaveCount(2)
+  await expect(systems.first()).toBeFocused()
+  await page.clock.pauseAt(Date.now() + 5000)
+  await page.keyboard.press('ArrowRight')
+  await expect(systems.last()).toHaveAttribute('aria-current', 'true')
+
+  // Finish an older programmatic scroll without a new pointer or wheel gesture.
+  await page.locator('.esde-rail').evaluate(rail => {
+    rail.scrollTo({ left: 0, behavior: 'instant' })
+    rail.dispatchEvent(new Event('scrollend'))
+  })
+  await expect(systems.last()).toBeFocused()
+  await pressPad(page, 14, 'down')
+  await page.clock.runFor(16)
+  await expect(systems.first()).toBeFocused()
+  // Skip the intervening frames, rather than simulating a steady half-second hold.
+  await page.clock.fastForward(500)
+  await pressPad(page, 14, 'up')
+  await page.clock.runFor(16)
+  await expect(systems.first()).toHaveAttribute('aria-current', 'true')
+  await expect(systems.first()).toBeFocused()
+
+  // A continuously sampled hold must still repeat.
+  await pressPad(page, 15, 'down')
+  await page.clock.runFor(16)
+  await expect(systems.last()).toBeFocused()
+  await page.clock.runFor(450)
+  await pressPad(page, 15, 'up')
+  await page.clock.runFor(16)
+  await expect(systems.first()).toHaveAttribute('aria-current', 'true')
+  await expect(systems.first()).toBeFocused()
+})
 
 test('controller browsing, interactive match and Classic launch handoff @scrape', async ({ page }) => {
   const providerRequests: string[] = []
