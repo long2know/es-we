@@ -1,12 +1,16 @@
 import { Spinner } from '@fluentui/react-components'
 import { Heart20Filled, Play20Filled } from '@fluentui/react-icons'
-import { useRef, type KeyboardEvent } from 'react'
+import { useId, useRef, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Rom } from '#@/api/models.ts'
-import { cores, isCoreName } from '#@/constants/core.ts'
+import { cores, isCoreName, supportsSaveStates } from '#@/constants/core.ts'
 import { isExtendedPlatform, platformMap } from '#@/constants/platform.ts'
 import { Button, Dialog } from '#@/ui/index.ts'
 import { humanizeDate } from '#@/utils/isomorphic/misc.ts'
+import { useSettingsDialogOpen } from '../atoms.ts'
+import { GameReadiness } from '../components/game-buttons/game-readiness.tsx'
+import { useLaunchIssue } from '../components/game-buttons/launch-checks.ts'
+import { SnapshotHint } from '../components/game-buttons/snapshot-hint.tsx'
 import { useDate } from '../hooks/use-date.ts'
 import { BrowseArtwork } from './browse-artwork.tsx'
 import { useGameMetadata } from './game-metadata.ts'
@@ -35,8 +39,11 @@ export function GameDetails({ close, launch, rom }: Readonly<GameDetailsProps>) 
   const { dateFormat } = useDate()
   const playback = useDetailsPlayback(rom)
   const game = playback?.rom ?? rom
+  const issue = useLaunchIssue(game)
+  const [settingsOpen] = useSettingsDialogOpen()
   const { description, facts, title } = useGameMetadata(game)
   const snapshot = playback?.snapshot
+  const saveStatus = useId()
   const content = useRef<HTMLDivElement>(null)
 
   function scroll(action: BrowseAction) {
@@ -54,7 +61,7 @@ export function GameDetails({ close, launch, rom }: Readonly<GameDetailsProps>) 
     return true
   }
 
-  const dialogId = useDialogGamepad(true, close, (action) => {
+  const dialogId = useDialogGamepad(!settingsOpen, close, (action) => {
     if (action !== 'details') return scroll(action)
     close()
     return true
@@ -73,6 +80,8 @@ export function GameDetails({ close, launch, rom }: Readonly<GameDetailsProps>) 
     }
   }
 
+  if (settingsOpen) return null
+
   return (
     <Dialog.Root onOpenChange={(open) => { if (!open) close() }} open>
       <Dialog.Content
@@ -88,6 +97,11 @@ export function GameDetails({ close, launch, rom }: Readonly<GameDetailsProps>) 
           <span className='text-sm text-(--gray-11)'>↑↓ {t('esde.browse.scroll')}</span>
         </div>
         <div aria-label={title} className='esde-info-content' data-testid='esde-details-content' ref={content} role='region' tabIndex={-1}>
+          {issue ? (
+            <div className='col-span-full' role='alert'>
+              <GameReadiness issue={issue} rom={game} />
+            </div>
+          ) : null}
           <div className='esde-artwork esde-info-cover'>
             <BrowseArtwork eager rom={game} />
           </div>
@@ -117,29 +131,42 @@ export function GameDetails({ close, launch, rom }: Readonly<GameDetailsProps>) 
           </div>
         </div>
         <div className='grid gap-3 border-t border-(--gray-5) pt-3'>
-          {playback === undefined ? (
+          {issue ? null : playback === undefined ? (
             <Spinner label={t('esde.browse.checkingSave')} size='tiny' />
           ) : playback === null ? (
             <p className='text-sm' role='status'>{t('esde.browse.saveUnavailable')}</p>
-          ) : snapshot ? (
-            <div className='text-sm' role='status'>
-              <strong>
-                {t('common.savedAt')} <time dateTime={snapshot.createdAt}>{humanizeDate(snapshot.createdAt, dateFormat)}</time>
-                {snapshot.playlist ? ` · ${t('emulator.playlistDisc', { number: snapshot.playlist.disc })}` : null}
-              </strong>
-              <p>{t('esde.browse.startFreshHelp')}</p>
+          ) : (
+            <div className='text-sm' id={saveStatus} role='status'>
+              {snapshot ? (
+                <>
+                  <strong>
+                    {t(snapshot.type === 'manual' ? 'esde.browse.manualSnapshot' : 'emulator.autoSave')} ·{' '}
+                    {t('common.savedAt')} <time dateTime={snapshot.createdAt}>{humanizeDate(snapshot.createdAt, dateFormat)}</time>
+                    {snapshot.playlist ? ` · ${t('emulator.playlistDisc', { number: snapshot.playlist.disc })}` : null}
+                  </strong>
+                  <p>{t('esde.browse.startFreshHelp')}</p>
+                </>
+              ) : (
+                <strong data-testid='esde-details-no-snapshot'>
+                  {t(supportsSaveStates(playback.core) ? 'esde.browse.noSnapshot' : 'esde.browse.snapshotsUnsupported')}
+                </strong>
+              )}
+              {supportsSaveStates(playback.core) ? <p><SnapshotHint /></p> : null}
             </div>
-          ) : null}
+          )}
           <div className='esde-info-actions'>
-            <Button
-              data-testid={snapshot ? 'esde-details-resume' : 'esde-details-play'}
-              icon={<Play20Filled aria-hidden />}
-              onClick={() => launch(false)}
-            >
-              {t(snapshot ? 'game.resume' : 'esde.browse.play')}
-            </Button>
-            {snapshot ? (
-              <Button data-testid='esde-details-fresh' onClick={() => launch(true)} variant='outline'>
+            {!issue ? (
+              <Button
+                aria-describedby={playback ? saveStatus : undefined}
+                data-testid={snapshot ? 'esde-details-resume' : 'esde-details-play'}
+                icon={<Play20Filled aria-hidden />}
+                onClick={() => launch(false)}
+              >
+                {t(snapshot ? 'game.resume' : 'esde.browse.play')}
+              </Button>
+            ) : null}
+            {!issue && snapshot ? (
+              <Button aria-describedby={saveStatus} data-testid='esde-details-fresh' onClick={() => launch(true)} variant='outline'>
                 {t('esde.browse.startFresh')}
               </Button>
             ) : null}

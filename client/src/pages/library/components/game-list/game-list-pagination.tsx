@@ -1,18 +1,18 @@
 import { Button } from '#@/ui/index.ts'
 import { range } from 'es-toolkit'
-import { useLoaderData, useSearchParams } from 'react-router'
+import { useLoaderData, useLocation } from 'react-router'
 import type { RomsPagination } from '#@/api/models.ts'
 import { NavigatableLink } from '../navigatable-link.tsx'
 
 export function GameListPagination() {
   const { gameFilter, pagination } = useLoaderData<{ gameFilter?: string; pagination: RomsPagination }>()
-  const [searchParams] = useSearchParams()
+  const { hash, search } = useLocation()
   const { current, pages } = pagination
 
   function getPageLink(page: number) {
-    const params = new URLSearchParams(gameFilter === undefined ? undefined : searchParams)
+    const params = new URLSearchParams(gameFilter === undefined ? undefined : search)
     params.set('page', String(page))
-    return `?${params}`
+    return `?${params}${gameFilter === undefined ? '' : hash}`
   }
 
   if (pages <= 1) {

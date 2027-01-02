@@ -1,6 +1,6 @@
 import { noop } from 'es-toolkit'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect } from 'react'
+import { useEffect, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { supportsSaveStates } from '#@/constants/core.ts'
 import { isExtendedPlatform, platformMap } from '#@/constants/platform.ts'
@@ -9,6 +9,7 @@ import { useRomCover } from '#@/pages/library/hooks/use-rom-cover.ts'
 import { useRom } from '#@/pages/library/hooks/use-rom.ts'
 import { focus, offCancel, onCancel } from '#@/pages/library/utils/spatial-navigation.ts'
 import { getRomGoodcodes } from '#@/utils/client/library.ts'
+import { SnapshotHint } from '../../game-buttons/snapshot-hint.tsx'
 import { useEmulator } from '../hooks/use-emulator.ts'
 import { useGameOverlay } from '../hooks/use-game-overlay.ts'
 import { ControllerButton } from './controller-button.tsx'
@@ -19,7 +20,8 @@ import { GameStates } from './game-states.tsx'
 import { InGameSaveControls } from './in-game-save-controls.tsx'
 
 function handleAnimationComplete(animation: unknown) {
-  if (typeof animation === 'object' && animation && 'opacity' in animation && animation.opacity === 1) {
+  if (typeof animation === 'object' && animation && 'opacity' in animation && animation.opacity === 1 &&
+    !document.activeElement?.closest('.game-overlay')) {
     focus('.game-overlay button')
   }
 }
@@ -35,6 +37,8 @@ export function GameOverlayContent() {
   const { data: cover } = useRomCover(rom)
   const isDemo = useIsDemo()
   const { core, emulator, isFullscreen, playlistPlayback, toggleFullscreen } = useEmulator()
+  const canSave = !isDemo && supportsSaveStates(core)
+  const saveHint = useId()
 
   useEffect(() => {
     const status = emulator?.getStatus()
@@ -61,7 +65,7 @@ export function GameOverlayContent() {
         >
           <div className='to-text-transparent h-4 w-full bg-linear-to-b from-black lg:h-32' />
 
-          <div className='flex w-full flex-1 flex-col gap-8 overflow-auto px-4 lg:mx-auto lg:w-6xl lg:px-0'>
+          <div className='flex w-full flex-1 flex-col gap-8 overflow-auto px-4 lg:mx-auto lg:max-w-6xl'>
             <div className='hidden items-center gap-4 lg:flex'>
               <div className='size-30 shrink-0'>
                 {cover ? (
@@ -70,15 +74,25 @@ export function GameOverlayContent() {
               </div>
               <div className='text-3xl font-semibold'>{goodcodes.rom}</div>
             </div>
-            <div className='game-overlay-buttons flex flex-col gap-5 lg:flex-row'>
-              <GameOverlayButtons />
+            <div className='flex flex-col gap-3'>
+              {canSave ? (
+                <p className='px-2 text-sm' data-testid='overlay-save-hint' id={saveHint}><SnapshotHint /></p>
+              ) : null}
+              <div
+                aria-describedby={canSave ? saveHint : undefined}
+                aria-label={t('emulator.pause')}
+                className='game-overlay-buttons flex flex-col gap-2 lg:flex-row lg:gap-5'
+                role='group'
+              >
+                <GameOverlayButtons />
+              </div>
             </div>
             {isExtendedPlatform(rom.platform) ? (
               <p className='px-2 text-sm text-white/80'>{t(platformMap[rom.platform].info.notesI18nKey)}</p>
             ) : null}
             <InGameSaveControls />
             {playlistPlayback ? <GameDiscs playback={playlistPlayback} /> : null}
-            {isDemo || !supportsSaveStates(core) ? null : <GameStates />}
+            {canSave ? <GameStates /> : null}
           </div>
 
           <div className='h-4 w-full bg-linear-to-b from-transparent to-black text-transparent lg:h-32' />

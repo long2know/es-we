@@ -11,8 +11,12 @@
 
 .esde-search-controls {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.7fr) auto auto;
   gap: 0.5rem;
+}
+
+.esde-find-dialog .fui-Select, .esde-find-dialog select {
+  min-width: 0;
 }
 
 .esde-search-controls input::-webkit-search-cancel-button {
@@ -76,6 +80,27 @@
   color: var(--colorBrandForeground1);
 }
 
+.esde-search-resume {
+  flex: none;
+  color: var(--colorBrandForeground1);
+  font-size: 0.875rem;
+}
+
+.esde-search-result .esde-search-warning, .esde-search-play.esde-search-warning {
+  color: var(--colorStatusWarningForeground1);
+}
+
+.esde-search-play.esde-search-warning {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.esde-search-play svg {
+  flex: none;
+}
+
 .esde-search-result:hover, .esde-search-keys button:hover {
   background: var(--colorNeutralBackground1Hover);
 }
@@ -96,6 +121,10 @@
 .esde-search-keys button {
   justify-content: center;
   font-weight: 600;
+}
+
+.esde-find-dialog form .esde-search-keys {
+  max-height: max(8rem, 100dvh - 17rem);
 }
 
 .esde-search-footer, .esde-search-footer nav {
@@ -121,12 +150,24 @@
 }
 
 @media (max-width: 550px) {
+  .esde-search-controls {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .esde-search-system {
+    grid-area: 2 / 1 / auto / -1;
+  }
+
   .esde-search-keys {
     grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 
-  .esde-search-footer nav kbd, .esde-search-footer nav + .esde-search-play {
+  .esde-search-footer nav kbd, .esde-search-footer nav + .esde-search-warning {
     display: none;
+  }
+
+  .esde-search-footer {
+    flex-wrap: wrap;
   }
 
   .esde-search-footer, .esde-search-footer nav {
@@ -138,11 +179,20 @@
   .esde-search-keys {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
+
+  .esde-search-footer nav + .esde-search-play {
+    order: 1;
+    flex-basis: 100%;
+    text-align: center;
+  }
 }
 
 @media (max-height: 580px), (max-width: 380px) {
-  .fui-DialogSurface.esde-search-dialog {
+  .fui-DialogSurface.esde-find-dialog, .esde-find-dialog form {
     gap: 0.5rem;
+  }
+
+  .fui-DialogSurface.esde-find-dialog {
     padding: 1rem;
   }
 

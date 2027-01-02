@@ -52,6 +52,8 @@ public sealed class Playlists
         var saved = await http.Api("POST", "states", State(id, "auto", core, 2, revision));
         saved.GetProperty("playlist").Is(new { disc = 2, revision });
         (await http.Page(page)).GetProperty("state").Is(saved);
+        Assert.True((await http.Page("/library/platform/psx")).Rom("Set/Show.m3u").GetProperty("canResume").GetBoolean());
+        Assert.False((await other.Get("roms")).Rom("Set/Show.m3u").TryGetProperty("canResume", out _));
         await other.Error("GET", FileUrl(saved.Text("fileId")), 404, "File not found");
         Assert.Equal(before, site.SourceSnapshot());
         File.WriteAllText(blue, "blue replacement");
@@ -66,6 +68,7 @@ public sealed class Playlists
         await http.Bytes(first.Replace(revision, next), "blue replacement"u8.ToArray());
         await http.Error("POST", "states", 409, mismatch, State(id, "auto", core, 2, revision));
         (await http.Page(page)).GetProperty("state").Is(null);
+        Assert.False((await http.Page("/library/platform/psx")).Rom("Set/Show.m3u").TryGetProperty("canResume", out _));
         (await http.Get($"states?rom={id}&type=auto")).Single().Is(saved);
     }
 

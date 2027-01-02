@@ -7,10 +7,11 @@ import type { loader } from '#@/pages/routes/library-home.tsx'
 import { getPlatformIcon, getRomGoodcodes } from '#@/utils/client/library.ts'
 import { GameButtons } from '../../components/game-buttons/game-buttons.tsx'
 import { GameEntryImage } from '../../components/game-entry/game-entry-image.tsx'
+import { IndexedSystems } from '../../components/indexed-systems.tsx'
 import { RomBackground } from '../../components/rom-background.tsx'
 
 export function JumpBackInSection() {
-  const { rom } = useLoaderData<typeof loader>()
+  const { rom, state } = useLoaderData<typeof loader>()
   const { t } = useTranslation()
 
   if (!rom) {
@@ -22,10 +23,13 @@ export function JumpBackInSection() {
       <RomBackground className='lg:absolute' rom={rom} />
 
       <div className='relative rounded bg-linear-to-b from-(--gray-a4) via-transparent to-transparent p-4'>
-        <h2 className='flex items-center gap-2 p-4 text-3xl font-semibold text-(--accent-9)'>
-          <span className='icon-[mdi--play-circle-outline]' />
-          {t('common.continue')}
-        </h2>
+        <div className='flex flex-wrap items-center justify-between gap-2 p-4'>
+          <h2 className='flex items-center gap-2 text-3xl font-semibold text-(--accent-9)'>
+            <span className='icon-[mdi--play-circle-outline]' />
+            {t(state ? 'common.continue' : 'esde.browse.play')}
+          </h2>
+          <IndexedSystems surface='home' />
+        </div>
 
         <div className='flex flex-col gap-4 lg:flex-row'>
           <div className='mx-auto flex w-96 max-w-full items-center justify-center lg:mx-0'>

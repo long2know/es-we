@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Dapper;
+using Microsoft.Data.Sqlite;
 
 namespace EsWe.Service;
 
@@ -102,7 +103,8 @@ internal static partial class Api
     }
 
     internal static JsonObject ListRoms(HttpContext c, string? platform = null, bool favorite = false,
-        int page = 1, int pageSize = 100, string orderBy = "name", string direction = "asc", string? gameFilter = null)
+        int page = 1, int pageSize = 100, string orderBy = "name", string direction = "asc", string? gameFilter = null,
+        string initial = "")
     {
         var args = new DynamicParameters();
         var from = BrowseRoms(c, args, platform, favorite);
@@ -130,20 +132,62 @@ internal static partial class Api
             "released" => "r.game_release_date",
             _ => byName
         };
-        var order = $"{column} IS NULL, {column} {(direction == "desc" ? "DESC" : "ASC")}";
+        var sortDirection = direction == "desc" ? "DESC" : "ASC";
+        var order = $"{column} IS NULL, {column} {sortDirection}";
         if (column != byName)
             order += $", {byName}";
 
         using var db = Open(c);
-        var total = db.ExecuteScalar<int>($"SELECT count(*) {from}", args);
-        args.Add("Size", pageSize);
-        args.Add("Offset", ((long)page - 1) * pageSize);
-        var rows = db.Query($"{SelectRom} {from} ORDER BY {order} LIMIT @Size OFFSET @Offset", args);
-        return new JsonObject
+        if (platform is null || (orderBy != "title" && initial.Length == 0))
+            return ReadPage();
+
+        // The list displays metadata verbatim, then the cleaned leaf/arcade name, then the original filename.
+        db.CreateFunction<string?, string, string?, string>("rom_title_key", (name, file, arcade) =>
         {
-            ["roms"] = new JsonArray(rows.Cast<object>().Select(Wire).ToArray()),
-            ["pagination"] = RomPagination(page, pageSize, total)
-        };
+            if (string.IsNullOrEmpty(name))
+                name = PageTitles.Rom(platform, file, arcade);
+            return (string.IsNullOrEmpty(name) ? file : name).Trim().ToUpperInvariant().Normalize(NormalizationForm.FormD);
+        }, isDeterministic: true);
+        var byTitle = platform == "arcade"
+            ? "rom_title_key(r.game_name, r.file_name, json_extract(r.raw_game_metadata, '$.libretro.name'))"
+            : "rom_title_key(r.game_name, r.file_name, NULL)";
+        if (initial == "#")
+            from += $" AND {byTitle} NOT GLOB '[A-Z]*'";
+        else if (initial.Length != 0)
+        {
+            args.Add("Initial", initial);
+            from += $" AND substr({byTitle}, 1, 1) = @Initial";
+        }
+        if (orderBy == "title")
+            order = $"{byTitle} {sortDirection}, {byName}, r.id";
+
+        // Title keys can require a full platform scan. Cancel that work when the loader is abandoned.
+        var ct = c.RequestAborted;
+        using var interrupt = ct.Register(() => SQLitePCL.raw.sqlite3_interrupt(db.Handle));
+        try
+        {
+            return ReadPage(ct);
+        }
+        catch (SqliteException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+
+        JsonObject ReadPage(CancellationToken token = default)
+        {
+            token.ThrowIfCancellationRequested();
+            var total = db.ExecuteScalar<int>($"SELECT count(*) {from}", args);
+            args.Add("Size", pageSize);
+            args.Add("Offset", ((long)page - 1) * pageSize);
+            token.ThrowIfCancellationRequested();
+            var rows = db.Query($"{SelectRom} {from} ORDER BY {order} LIMIT @Size OFFSET @Offset", args);
+            var roms = new JsonArray(rows.Cast<object>().Select(Wire).ToArray());
+            return new JsonObject
+            {
+                ["roms"] = WithResumeHints(c, db, roms),
+                ["pagination"] = RomPagination(page, pageSize, total)
+            };
+        }
     }
 
     private static JsonObject RomPagination(double page, double size, int total) => new()

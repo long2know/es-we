@@ -11,6 +11,7 @@ import {
   useReducer,
   useState,
 } from 'react'
+import type { Blocker } from 'react-router'
 import { attempt, attemptAsync } from 'es-toolkit'
 import type { CoreName } from '#@/constants/core.ts'
 import type { MountedPlaylistState } from '#@/constants/mounted-library.ts'
@@ -27,6 +28,7 @@ import type { InGameSaveSession } from '#@/pages/library/utils/in-game-save.ts'
 import { createMountedPbpPreparation } from '#@/pages/library/utils/mounted-pbp.ts'
 import type { PlaylistPlayback } from '#@/pages/library/utils/mounted-playlist.ts'
 import { offCancel } from '../../utils/spatial-navigation.ts'
+import { useExitGuard } from './hooks/use-exit-guard.ts'
 
 type MountedPbpPreparation = ReturnType<typeof createMountedPbpPreparation>
 
@@ -43,6 +45,7 @@ export interface PreparedEmulator {
 
 type Playback = Pick<PreparedEmulator, 'emulator' | 'playlistPlayback'>
 type StartFailure = 'playlist' | 'platform'
+type ExitSource = 'pause' | 'playing'
 
 interface DirectSession {
   controller: AbortController
@@ -72,7 +75,11 @@ function useDirectSession(onExit: (() => void) | undefined, startFresh: boolean)
     const owned = new Set<Playback>()
     setSession({
       controller,
-      onExit,
+      onExit() {
+        // An explicit exit is already approved when DirectPlayer navigates back.
+        controller.abort()
+        onExit()
+      },
       startFresh,
       own(playback) {
         // A core may finish preparing after Back, before SWR even publishes its result.
@@ -100,11 +107,14 @@ function useDirectSession(onExit: (() => void) | undefined, startFresh: boolean)
 
 const EmulatorSessionContext = createContext<{
   activeEmulator: PreparedEmulator | null
+  blocker: Blocker
   direct?: DirectSession
   emulatorGamepadMapping: GamepadMapping
+  exitSource?: ExitSource
   mountedPbp?: MountedPbpPreparation
   startFailure?: StartFailure
   setActiveEmulator: Dispatch<SetStateAction<PreparedEmulator | null>>
+  setExitSource: (source?: ExitSource) => void
   setStartFailure: (failure?: StartFailure) => void
 } | null>(null)
 
@@ -130,18 +140,23 @@ export function EmulatorSessionProvider({ children, onExit, startFresh = false }
   const gamepadMapping = useGamepadMapping()
   const [emulatorGamepadMapping] = useReducer((mapping: GamepadMapping) => mapping, gamepadMapping)
   const [activeEmulator, setActiveEmulator] = useState<PreparedEmulator | null>(null)
+  const blocker = useExitGuard(activeEmulator, direct?.controller.signal)
+  const [exitSource, setExitSource] = useState<ExitSource>()
   const [startFailure, setStartFailure] = useState<StartFailure>()
   const session = useMemo(
     () => ({
       activeEmulator,
+      blocker,
       direct,
       emulatorGamepadMapping,
+      exitSource,
       mountedPbp,
       startFailure,
       setActiveEmulator,
+      setExitSource,
       setStartFailure,
     }),
-    [activeEmulator, direct, emulatorGamepadMapping, mountedPbp, startFailure],
+    [activeEmulator, blocker, direct, emulatorGamepadMapping, exitSource, mountedPbp, startFailure],
   )
 
   if (onExit && !direct) return null

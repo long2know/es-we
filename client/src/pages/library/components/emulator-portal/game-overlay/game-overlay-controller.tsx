@@ -16,15 +16,11 @@ export function GameOverlayController() {
     throw new Error('No rom found')
   }
   const idle = useMouseIdle(3000)
-  const { hide, show, visible } = useGameOverlay()
-  const { core, emulator, exit, isFullscreen, toggleFullscreen } = useEmulator()
+  const { requestExit, show, visible } = useGameOverlay()
+  const { core, emulator, isFullscreen, toggleFullscreen } = useEmulator()
   const ds = rom.platform === 'nds'
   const vice = rom.platform === 'c64' || rom.platform === 'vic20'
   const [launched] = useEmulatorLaunched()
-
-  async function handleClickExit() {
-    await Promise.all([hide(), exit({ reloadAfterExit: true })])
-  }
 
   async function handleClickPause() {
     await show()
@@ -48,7 +44,7 @@ export function GameOverlayController() {
         >
           <div className={ds ? 'absolute top-0 right-0 z-10' : undefined}>
             <div className={clsx('flex h-20 w-full items-center justify-end px-4', !ds && 'bg-linear-to-b from-black/70 to-black/40')}>
-              <ControllerButton onClick={handleClickExit} title={t('common.exit')}>
+              <ControllerButton onClick={requestExit} title={t('common.exit')}>
                 <span className='icon-[mdi--close]' />
               </ControllerButton>
             </div>

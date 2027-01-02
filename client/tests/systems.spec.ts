@@ -4,7 +4,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { RomPage } from '../src/api/models.ts'
 import { file, json, mediaFile, mounted } from './esde/artifacts.ts'
 import { screenshot, sourceCover } from './esde/fixture.ts'
+import { installPad, nintendoPad, pressPad } from './esde/gamepad.ts'
 import { systems } from './esde/systems.ts'
+import { exitWithoutSaving } from './exit.ts'
 import { backdrop } from './nes.ts'
 
 const fixture = process.env.ESWE_ESDE_SYSTEMS
@@ -12,6 +14,7 @@ test.skip(!fixture, 'Requires the isolated systems catalog from tests/esde/docke
 
 const preference = 'api/v1/preference'
 const launchRecords = 'api/v1/launch_records'
+const missingJapanBios = 'Missing BIOS: bios_CD_J.bin (JP)'
 const coreBase = 'https://cdn.jsdelivr.net/gh/arianrhodsandlot/retroarch-emscripten-build@v1.22.2-1/retroarch/'
 const geargrafx = `${coreBase}geargrafx_libretro.zip`
 const dsRuntime = [
@@ -56,10 +59,8 @@ async function enableDetected(page: Page) {
   await expect(page.getByTestId('esde-system')).toHaveCount(systems.length)
 }
 
-test('opt in to detected systems, inspect alias artwork and return from a missing regional BIOS', async ({
-  baseURL, page,
-}) => {
-  const origin = new URL(baseURL!).origin
+async function watchLaunchesOffline(page: Page, baseURL: string) {
+  const origin = new URL(baseURL).origin
   const attempts: string[] = []
   await page.route(url => url.origin !== origin, route => route.abort())
   page.on('request', request => {
@@ -68,9 +69,100 @@ test('opt in to detected systems, inspect alias artwork and return from a missin
     if (
       path.includes('/api/v1/files/mounted/roms/') ||
       (url.origin !== origin && ['fetch', 'xhr'].includes(request.resourceType())) ||
-      (path.endsWith(launchRecords) && request.method() === 'POST')
+      (request.method() === 'POST' && (path.endsWith(launchRecords) || path.endsWith(`/${mounted}`)))
     ) attempts.push(path)
   })
+  return attempts
+}
+
+test('add selected indexed systems without losing existing choices or leaving Home empty', async ({ baseURL, page }) => {
+  const attempts = await watchLaunchesOffline(page, baseURL!)
+  await page.addInitScript(installPad)
+  const original: string[] = (await json(await page.request.get(preference))).ui.platforms
+  await page.goto('library')
+  const open = page.getByTestId('home-add-systems')
+  const dialog = page.getByTestId('indexed-systems')
+  const ds = dialog.getByTestId('indexed-system-nds')
+  await open.click()
+  await expect(dialog.getByTestId('indexed-count-segacd')).toContainText('2')
+  await expect(ds).not.toBeChecked()
+  await ds.click()
+  await expect(ds).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(open).toBeFocused()
+  expect((await json(await page.request.get(preference))).ui.platforms).toEqual(original)
+
+  await open.press('Enter')
+  await expect(ds).not.toBeChecked()
+  await dialog.getByTestId('indexed-system-segacd').click()
+  const [response] = await Promise.all([page.waitForResponse(preference), dialog.getByTestId('indexed-add').click()])
+  const expected = [...original, 'segacd'].toSorted()
+  expect((await json(response)).ui.platforms.toSorted()).toEqual(expected)
+  await expect(dialog).not.toBeAttached()
+  await expect(page.getByRole('main').getByRole('link').filter({ hasText: 'Signal Garden' })).toBeVisible()
+  await page.getByTestId('esde-toggle').click()
+  await expect(page.locator('[data-testid=esde-system][data-platform=segacd]')).toBeVisible()
+  await expect(page.getByTestId('esde-system')).toHaveCount(expected.length)
+  const addMore = page.getByTestId('esde-add-systems')
+  for (const size of [{ width: 320, height: 568 }, { width: 568, height: 320 }, page.viewportSize()!]) {
+    await page.setViewportSize(size)
+    await expect(addMore).toBeInViewport({ ratio: 1 })
+    await expect(addMore).toHaveText(`Add systems (${systems.length - 1})`, { useInnerText: true })
+  }
+  await pressPad(page, 9)
+  await pressPad(page, 14)
+  await expect(addMore).toBeFocused()
+  await pressPad(page, nintendoPad.confirm)
+  await expect(dialog.getByTestId('indexed-system-segacd')).not.toBeAttached()
+  await expect(dialog.getByTestId('indexed-select-all')).toBeFocused()
+  await pressPad(page, 13)
+  await expect(dialog.getByTestId('indexed-system-3do')).toBeFocused()
+  await pressPad(page, nintendoPad.confirm)
+  await pressPad(page, 12)
+  await pressPad(page, 12)
+  await expect(dialog.getByTestId('indexed-add')).toBeFocused()
+  await pressPad(page, nintendoPad.confirm)
+  await expect(dialog).not.toBeAttached()
+  const added = page.locator('[data-testid=esde-system][data-platform="3do"]')
+  await expect(added).toBeFocused()
+  await expect(added).toHaveAttribute('aria-current', 'true')
+  expect((await json(await page.request.get(preference))).ui.platforms.toSorted()).toEqual([...expected, '3do'].toSorted())
+  expect(attempts, 'Choosing a system must not play its first game').toEqual([])
+
+  await test.step('The first user can inspect scan settings and back out through Details without starting a scan', async () => {
+    await page.getByRole('link', { name: 'Sega CD', exact: true }).click()
+    const rows = page.getByTestId('esde-game')
+    const selected = rows.filter({ hasText: 'Signal Garden' })
+    await expect(rows.first()).toBeFocused()
+    await pressPad(page, 13)
+    await expect(selected).toBeFocused()
+    await pressPad(page, 3)
+    const details = page.getByTestId('esde-details-dialog')
+    const settings = details.getByTestId('game-readiness-settings')
+    await expect(settings).toBeFocused()
+    await pressPad(page, nintendoPad.confirm)
+    const tab = page.getByRole('tab', { name: 'ROM / Metadata' })
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(tab).toBeFocused()
+    const status = page.getByTestId('mounted-library-status')
+    await expect(status).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Scan ROM folders' })).toBeVisible()
+    await pressPad(page, nintendoPad.back)
+    await expect(status).not.toBeAttached()
+    await expect(settings).toBeFocused()
+    await pressPad(page, nintendoPad.back)
+    await expect(details).not.toBeAttached()
+    await expect(selected).toBeFocused()
+    await expect(selected).toHaveAttribute('aria-current', 'true')
+    expect(attempts, 'Viewing scan settings must not scan or start a game').toEqual([])
+  })
+})
+
+test('opt in to detected systems, inspect alias artwork and return from a missing regional BIOS', async ({
+  baseURL, page,
+}) => {
+  const attempts = await watchLaunchesOffline(page, baseURL!)
+  await page.addInitScript(installPad)
   expect(await json(await page.request.get('api/v1/roms')), 'Detected systems are opt-in').toMatchObject({ roms: [] })
   await enableDetected(page)
   const { roms }: RomPage = await json(await page.request.get('api/v1/roms'))
@@ -107,12 +199,43 @@ test('opt in to detected systems, inspect alias artwork and return from a missin
   await expect(page.locator('.esde-description')).toHaveText('Western observation deck.')
   await artwork(page.locator('.esde-artwork img.esde-image'), 'screenshots', screenshot)
 
+  const readiness = page.getByTestId('esde-readiness')
+  await expect(readiness).toHaveAttribute('data-blocked', 'true')
+  await expect(readiness).toHaveText(missingJapanBios)
+  await expect(readiness).toBeInViewport()
+  await expect(page.locator('.esde-hints > span').first()).toHaveText('A Unavailable')
+  await expect(current).toHaveAccessibleDescription(missingJapanBios)
+  await expect(current.getByTestId('esde-game-readiness')).toBeVisible()
+  await pressPad(page, 3)
+  const details = page.getByTestId('esde-details-dialog')
+  await expect(details.getByTestId('game-readiness')).toContainText('bios_CD_J.bin')
+  await expect(details.getByTestId('game-readiness')).toContainText('Ask your administrator')
+  await expect(details.getByTestId('game-readiness-settings')).not.toBeAttached()
+  await expect(details).not.toContainText(/bios_CD_[EU]\.bin/u)
+  for (const action of ['play', 'resume', 'fresh']) {
+    await expect(details.getByTestId(`esde-details-${action}`)).not.toBeAttached()
+  }
+  await expect(details.getByTestId('esde-details-back')).toBeVisible()
+  await pressPad(page, nintendoPad.back)
+  await expect(current).toBeFocused()
+  await expect(current).toHaveAttribute('data-rom-id', disc.id)
+
   await page.keyboard.press('Enter')
   const player = page.getByTestId('esde-player')
   await expect(player).toHaveAttribute('data-rom-id', disc.id)
   await expect(player).toHaveAttribute('data-status', 'error')
   await expect(player).toContainText('bios_CD_J.bin')
   await expect(player).not.toContainText(/bios_CD_[EU]\.bin/u)
+  const checkAgain = player.getByTestId('esde-player-retry')
+  await expect(checkAgain).toBeFocused()
+  await expect(checkAgain).toHaveAccessibleName('Check again')
+  await expect(checkAgain).toHaveAccessibleDescription(/does not rescan folders/u)
+  await expect(player.getByTestId('esde-player-check-help')).toBeVisible()
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).searchParams.get('rom_id') === disc.id),
+    pressPad(page, nintendoPad.confirm),
+  ])
+  await expect(player.getByRole('alert')).toContainText('bios_CD_J.bin')
   await page.keyboard.press('Escape')
   await expect(page).toHaveURL(shelf)
   await expect(current).toHaveAttribute('data-rom-id', disc.id)
@@ -135,8 +258,197 @@ test('opt in to detected systems, inspect alias artwork and return from a missin
   await main.getByRole('link').filter({ hasText: 'Beacon' }).click()
   await expect(main.getByRole('alert').filter({ hasText: 'syscard3.pce' }).first()).toBeVisible()
   await expect(page.locator('.launch-button, canvas#canvas')).not.toBeAttached()
-  expect(attempts, 'Missing firmware must block the ROM, core and launch record').toEqual([])
+  expect(attempts, 'Checking missing firmware must not scan, fetch a ROM or core, or record a play').toEqual([])
   expect(await json(await page.request.get(launchRecords))).toMatchObject({ roms: [] })
+})
+
+async function browseDiscs(page: Page, baseURL: string, entry: 'carousel' | 'shelf' | 'phone') {
+  const attempts = await watchLaunchesOffline(page, baseURL)
+  if (entry !== 'phone') await page.addInitScript(installPad)
+  await json(await page.request.post(preference, { data: { ui: { platforms: ['arduboy', 'segacd'] } } }))
+  await page.goto(entry === 'carousel' ? 'library' : 'library/platform/segacd')
+  const toggle = page.getByTestId('esde-toggle')
+  if (entry === 'phone') await toggle.tap()
+  else await toggle.click()
+  await expect(page.locator('.esde-choice[aria-current=true]')).toBeFocused()
+  return attempts
+}
+
+test('carousel Find retains system, query and second result after a blocked launch', async ({ baseURL, page }) => {
+  const attempts = await browseDiscs(page, baseURL!, 'carousel')
+  const dialog = page.getByTestId('esde-search-dialog')
+  const input = dialog.getByTestId('esde-search-input')
+  const system = dialog.getByTestId('esde-search-system')
+  const rows = dialog.getByTestId('esde-search-result')
+  await pressPad(page, 8)
+  await input.fill('a')
+  await expect(rows).toHaveCount(3)
+  await expect(rows.filter({ hasText: 'Lamp' })).toHaveAttribute('data-platform', 'arduboy')
+  await pressPad(page, 15)
+  await expect(system).toBeFocused()
+  await expect(system).toHaveValue('')
+  await pressPad(page, 14)
+  await expect(system).toHaveValue('segacd')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText('Anchor')
+  await expect(rows.last()).toContainText('Signal Garden')
+  await pressPad(page, 13)
+  await expect(rows.first()).toBeFocused()
+  await pressPad(page, 13)
+  await expect(rows.last()).toBeFocused()
+  await expect(rows.last()).toHaveAccessibleName(`Signal Garden · Sega CD · ${missingJapanBios}`)
+  await expect(rows.last().getByTestId('esde-search-readiness')).toHaveText(missingJapanBios)
+  const selected = await rows.last().getAttribute('data-rom-id')
+  await pressPad(page, nintendoPad.confirm)
+  const player = page.getByTestId('esde-player')
+  await expect(player).toHaveAttribute('data-rom-id', selected!)
+  await expect(player.getByRole('alert')).toContainText('bios_CD_J.bin')
+  await pressPad(page, nintendoPad.back)
+  await expect(input).toHaveValue('a')
+  await expect(system).toHaveValue('segacd')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.last()).toHaveAttribute('data-rom-id', selected!)
+  await expect(rows.last()).toBeFocused()
+  expect(attempts).toEqual([])
+})
+
+test('platform Find accepts controller typing and remembers the displayed title initial', async ({ baseURL, page }) => {
+  const attempts = await browseDiscs(page, baseURL!, 'shelf')
+  const input = page.getByTestId('esde-find-input')
+  const current = page.locator('[data-testid=esde-game][aria-current=true]')
+  await pressPad(page, 8)
+  await expect(input).toBeFocused()
+  await pressPad(page, nintendoPad.confirm)
+  await expect(page.locator('[data-testid=esde-search-key][data-key=A]')).toBeFocused()
+  for (let i = 0; i < 4; i++) await pressPad(page, 15)
+  await expect(page.locator('[data-testid=esde-search-key][data-key=E]')).toBeFocused()
+  await pressPad(page, nintendoPad.confirm)
+  await expect(input).toHaveValue('E')
+  await pressPad(page, nintendoPad.back)
+  await expect(input).toBeFocused()
+  await pressPad(page, nintendoPad.confirm)
+  await expect(page.getByTestId('esde-game')).toHaveCount(1)
+  await expect(current).toContainText('Signal Garden')
+  await expect(current).toBeFocused()
+  expect(new URL(page.url()).searchParams.get('filter')).toBe('E')
+
+  // Signal Garden is Relay.chd on disk; a filename-only jump would miss it.
+  await pressPad(page, 8)
+  await input.fill('')
+  await page.getByTestId('esde-find-initial').selectOption('S')
+  await page.getByTestId('esde-find-sort').selectOption('title')
+  await page.getByTestId('esde-find-apply').click()
+  await expect(page).toHaveURL(url => url.searchParams.get('initial') === 'S' && url.searchParams.get('sort') === 'title')
+  const shelf = page.url()
+  expect(new URL(shelf).searchParams.has('filter')).toBe(false)
+  await expect(page.getByTestId('esde-game')).toHaveCount(1)
+  await expect(current).toContainText('Signal Garden')
+  await pressPad(page, nintendoPad.back)
+  await expect(page.locator('[data-testid=esde-system][data-platform=segacd]')).toBeFocused()
+  await pressPad(page, nintendoPad.confirm)
+  await expect(page).toHaveURL(shelf)
+  await expect(current).toContainText('Signal Garden')
+  await expect(current).toBeFocused()
+
+  await test.step('Classic retains the title filter and can recover from a letter with no games', async () => {
+    await page.getByTestId('esde-toggle').click()
+    const initial = page.getByTestId('classic-initial')
+    const sort = page.getByTestId('classic-sort')
+    await expect(initial).toHaveValue('S')
+    await expect(sort).toHaveValue('title')
+    const cards = page.locator('main .game-entry')
+    await expect(cards).toHaveCount(1)
+    await expect(cards).toContainText('Signal Garden')
+    await initial.selectOption('Z')
+    await expect(page.getByText('No games match this filter.')).toBeVisible()
+    await expect(initial).toHaveValue('Z')
+    await expect(sort).toHaveValue('title')
+    await page.getByTestId('classic-direction').click()
+    await expect(page).toHaveURL(url => url.searchParams.get('direction') === 'desc')
+    await page.getByTestId('classic-clear-initial').click()
+    await expect(initial).toHaveValue('')
+    await expect(cards).toContainText(['Signal Garden', 'Anchor'])
+    expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ sort: 'title', direction: 'desc' })
+    await page.getByTestId('esde-toggle').click()
+    await expect(page.getByTestId('esde-game')).toContainText(['Signal Garden', 'Anchor'])
+  })
+  expect(attempts).toEqual([])
+})
+
+test.describe('Classic on a phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+
+  test('the first game fits before scrolling and device details leave filtering usable', async ({ baseURL, page }) => {
+    const attempts = await watchLaunchesOffline(page, baseURL!)
+    await json(await page.request.post(preference, { data: { ui: { platforms: ['segacd'] } } }))
+    await page.goto('library/platform/segacd?sort=title')
+    const cards = page.locator('main .game-entry')
+    const info = page.getByTestId('classic-platform-info')
+    const details = page.getByTestId('classic-platform-details')
+    await expect(cards).toHaveCount(2)
+    await expect(cards.first()).toBeInViewport({ ratio: 1 })
+    await expect(info).toHaveAttribute('aria-expanded', 'false')
+    await expect(details).toBeHidden()
+    await info.tap()
+    await expect(info).toHaveAttribute('aria-expanded', 'true')
+    await expect(details).toBeVisible()
+    await expect(details).toContainText('Sega')
+    await info.tap()
+    await expect(info).toHaveAttribute('aria-expanded', 'false')
+    await expect(details).toBeHidden()
+    await page.locator('#platform-game-search').fill('Signal')
+    await expect(cards).toHaveCount(1)
+    await expect(cards).toContainText('Signal Garden')
+    await expect(cards).toBeInViewport({ ratio: 1 })
+    await expect(page.getByTestId('classic-sort')).toHaveValue('title')
+    expect(attempts).toEqual([])
+  })
+})
+
+test.describe('ES-DE media on a small phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 568 } })
+
+  test('tap artwork, browse full-screen images and return to the same row without playing', async ({ baseURL, page }) => {
+    const attempts = await browseDiscs(page, baseURL!, 'phone')
+    const { roms }: RomPage = await json(await page.request.get('api/v1/roms'))
+    const disc = roms.find(rom => rom.gameName === 'Signal Garden')!
+    const still = new URL(mediaFile(disc, 'screenshots'), baseURL).href
+    const cover = new URL(mediaFile(disc, 'covers'), baseURL).href
+    const current = page.locator('[data-testid=esde-game][aria-current=true]')
+    await expect(current).toContainText('Anchor')
+    await expect(page.locator('.esde-hints')).toBeHidden()
+    await expect(page.getByTestId('esde-media')).not.toBeAttached()
+    await page.locator(`[data-testid=esde-details][data-rom-id="${disc.id}"]`).tap()
+    await page.getByTestId('esde-details-back').tap()
+    await expect(current).toHaveAttribute('data-rom-id', disc.id)
+    const preview = page.getByTestId('esde-preview-media')
+    await expect(preview).toBeInViewport({ ratio: 1 })
+    await expect(preview.locator('img.esde-image')).toHaveJSProperty('currentSrc', still)
+    await preview.tap()
+    const dialog = page.getByTestId('esde-media-dialog')
+    const item = dialog.getByTestId('esde-media-item')
+    const close = dialog.getByTestId('esde-media-close')
+    await expect.poll(() => dialog.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize() })
+    await expect(item).toHaveJSProperty('currentSrc', still)
+    await expect(item).toHaveJSProperty('naturalWidth', 8)
+    await expect(close).toBeInViewport({ ratio: 1 })
+    await dialog.getByTestId('esde-media-next').tap()
+    await expect(item).toHaveJSProperty('currentSrc', cover)
+    await expect(item).toHaveJSProperty('naturalWidth', 8)
+    await page.setViewportSize({ width: 568, height: 320 })
+    await expect.poll(() => dialog.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize() })
+    await expect(close).toBeInViewport({ ratio: 1 })
+    await expect(item).toBeInViewport({ ratio: 1 })
+    await dialog.getByTestId('esde-media-previous').tap()
+    await expect(item).toHaveJSProperty('currentSrc', still)
+    await close.tap()
+    await expect(dialog).not.toBeAttached()
+    await expect(current).toHaveAttribute('data-rom-id', disc.id)
+    await expect(preview).toBeFocused()
+    await expect(current).toBeInViewport()
+    expect(attempts, 'Viewing images must not request a game, core or launch record').toEqual([])
+    expect(await json(await page.request.get(launchRecords))).toMatchObject({ roms: [] })
+  })
 })
 
 test('Geargrafx runs an original mounted SuperGrafx program in ES-DE and Classic', async ({ baseURL, page }) => {
@@ -169,7 +481,7 @@ test('Geargrafx runs an original mounted SuperGrafx program in ES-DE and Classic
       roms: [{ id: game.id, core: 'geargrafx', count }],
     })
     await page.keyboard.press('Escape')
-    await page.locator('.game-overlay').getByRole('button', { name: 'Exit', exact: true }).click()
+    await exitWithoutSaving(page)
     await expect(canvas).not.toBeAttached()
   }
 
@@ -267,9 +579,16 @@ test('Classic discards a rejected DS launch and retries with fresh content witho
   const controls = page.getByRole('toolbar').filter({ hasText: 'Tap or click the lower screen to use the stylus.' })
   await expect(controls).toBeVisible()
   await expect(controls.locator('kbd')).toHaveCount(0)
+  await controls.getByTitle('Exit', { exact: true }).click()
+  const confirmation = page.getByRole('alertdialog', { name: 'Exit game?' })
+  await confirmation.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirmation).not.toBeAttached()
+  await expectScreens(canvas, 'red', 'green')
+  await page.mouse.move(95, 60)
   await controls.getByTitle('Pause').click()
-  await page.locator('.game-overlay').getByRole('button', { name: 'Exit', exact: true }).click()
+  await exitWithoutSaving(page)
   await expect(canvas).not.toBeAttached()
+  expect(await json(await page.request.get(`api/v1/roms/${game.id}/states?type=manual`))).toEqual([])
   expect(errors).toEqual([])
 })
 
@@ -287,7 +606,7 @@ test('VICE shows only the keyboard shortcuts the player bound', async ({ baseURL
   const overlay = page.locator('.game-overlay')
   await expect(overlay.locator('kbd')).toHaveText(['V', 'Escape'])
   await expect(overlay).toContainText('Fire / type')
-  await overlay.getByRole('button', { name: 'Exit', exact: true }).click()
+  await exitWithoutSaving(page)
   await expect(page.locator('canvas#canvas')).not.toBeAttached()
 })
 
@@ -337,7 +656,7 @@ test.describe('EmulatorJS on a phone', () => {
       roms: [{ id: game.id, core: 'desmume2015', count: 1 }],
     })
     await page.getByTestId('touch-pause').tap()
-    await page.locator('.game-overlay').getByRole('button', { name: 'Exit', exact: true }).tap()
+    await exitWithoutSaving(page, 'tap')
     await expect(page).toHaveURL(shelf)
     await expect(canvas).not.toBeAttached()
     await expect(row).toBeFocused()

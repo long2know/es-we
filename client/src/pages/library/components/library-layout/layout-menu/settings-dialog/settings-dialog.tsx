@@ -56,7 +56,15 @@ export function SettingsDialog({ esde, onOpenChange, ...props }: Readonly<Dialog
             <div>
               <Tabs.List className='overflow-x-auto'>
                 {availableTabs.map(({ iconClass, name }) => (
-                  <Tabs.Trigger key={name} value={name}>
+                  <Tabs.Trigger
+                    data-ui-autofocus={name === activeTabName || undefined}
+                    key={name}
+                    onFocus={(event) => {
+                      // Fluent focuses the first field before the dialog moves to the requested tab.
+                      if (!event.currentTarget.closest('[role="dialog"]')?.contains(event.relatedTarget)) event.preventDefault()
+                    }}
+                    value={name}
+                  >
                     <span className={clsx('mr-2 size-5', iconClass)} />
                     <span className='text-lg capitalize'>{t(`settings.${name}`)}</span>
                   </Tabs.Trigger>

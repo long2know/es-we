@@ -1,12 +1,15 @@
-import { Heart20Filled, Heart20Regular, Search20Regular } from '@fluentui/react-icons'
+import { Field, Select } from '@fluentui/react-components'
+import { Heart20Filled, Heart20Regular, Keyboard20Regular, Search20Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { RomsPagination } from '#@/api/models.ts'
 import { platformMap, type PlatformName } from '#@/constants/platform.ts'
 import { Button, Dialog, TextField } from '#@/ui/index.ts'
 import { normalizePlatformGameFilter, platformGameFilterMaxLength } from '#@/utils/isomorphic/platform-game-filter.ts'
+import { moveSearchKey, SearchKeyboard } from './search-keyboard.tsx'
 import type { GameInput } from './use-browse-input.ts'
 import { useDialogGamepad } from './use-dialog-gamepad.ts'
+import { isDirection } from './use-esde-gamepad.ts'
 
 interface FindGamesProps {
   close: () => void
@@ -21,11 +24,19 @@ export function FindGames({ close, field, game, hint, pagination, platform }: Re
   const { t } = useTranslation()
   const [draft, setDraft] = useState(game.filter)
   const [favorite, setFavorite] = useState(game.favorite)
+  const [initial, setInitial] = useState(game.initial)
+  const [sort, setSort] = useState(game.sort)
   const [page, setPage] = useState(String(pagination.current))
+  const [picking, setPicking] = useState(false)
+  const composing = useRef(false)
+  const input = useRef<HTMLInputElement>(null)
+  const grid = useRef<HTMLDivElement>(null)
+  const favorites = useRef<HTMLButtonElement>(null)
   const pageInput = useRef<HTMLInputElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const filter = normalizePlatformGameFilter(draft)
-  const changed = filter !== game.filter || favorite !== game.favorite
+  const filtered = Boolean(game.filter || game.favorite || game.initial)
+  const changed = filter !== game.filter || favorite !== game.favorite || initial !== game.initial || sort !== game.sort
   const { current, pages, total } = pagination
 
   // Fluent focuses the first control. A deferred autoFocus would steal the next gamepad move.
@@ -35,7 +46,8 @@ export function FindGames({ close, field, game, hint, pagination, platform }: Re
 
   function apply(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (changed) game.search(filter, favorite)
+    if (picking || composing.current) return
+    if (changed) game.search({ filter, favorite, initial, sort })
     else if (Number(page) !== current) game.goToPage(Number(page))
     close()
   }
@@ -51,8 +63,33 @@ export function FindGames({ close, field, game, hint, pagination, platform }: Re
     pageInput.current?.focus()
   }
 
-  const dialogId = useDialogGamepad(true, close, (action) => {
-    if (action === 'find' || (action === 'confirm' && document.activeElement instanceof HTMLInputElement)) {
+  function toggleKeyboard() {
+    if (picking) input.current?.focus()
+    setPicking(!picking)
+  }
+
+  function back() {
+    if (picking) toggleKeyboard()
+    else close()
+  }
+
+  const dialogId = useDialogGamepad(true, back, (action) => {
+    if (composing.current) return true
+    const active = document.activeElement
+    if (picking) {
+      if (action === 'find') toggleKeyboard()
+      else if (grid.current && isDirection(action)) moveSearchKey(grid.current, action)
+      return action !== 'confirm'
+    }
+    if (active === input.current && action === 'confirm' && !draft && !changed) {
+      toggleKeyboard()
+      return true
+    }
+    if ((active === input.current && action === 'down') || (active === favorites.current && action === 'up')) {
+      (action === 'down' ? favorites : input).current?.focus()
+      return true
+    }
+    if (action === 'find' || (action === 'confirm' && (active instanceof HTMLInputElement || active instanceof HTMLSelectElement))) {
       form.current?.requestSubmit()
       return true
     }
@@ -63,21 +100,30 @@ export function FindGames({ close, field, game, hint, pagination, platform }: Re
     }
     if (!pageInput.current) return false
     const step = action === 'previousPage' ? -10 : action === 'nextPage' ? 10 : 0
-    const horizontal = document.activeElement === pageInput.current && (action === 'left' || action === 'right')
+    const horizontal = active === pageInput.current && (action === 'left' || action === 'right')
     if (!step && !horizontal) return false
     changePage(step || (action === 'left' ? -1 : 1))
     return true
   })
 
   return (
-    <Dialog.Root onOpenChange={(open) => { if (!open) close() }} open>
+    <Dialog.Root onOpenChange={(open) => { if (!open) back() }} open>
       <Dialog.Content
         className='esde-find-dialog'
         data-esde-dialog={dialogId}
         data-testid='esde-find-dialog'
         onKeyDown={(event) => {
-          if (event.repeat && (event.key === 'Escape' || event.key === 'Enter')) event.preventDefault()
-          if (changed || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+          if (composing.current || event.nativeEvent.isComposing) {
+            if (event.key === 'Escape') event.preventDefault()
+            return
+          }
+          if (event.ctrlKey || event.metaKey || event.altKey || event.target instanceof HTMLSelectElement) return
+          if (event.repeat && (event.key === 'Escape' || event.key === 'Enter' || (picking && event.key === ' '))) event.preventDefault()
+          if (picking && event.key === 'Backspace') {
+            event.preventDefault()
+            if (!event.repeat) back()
+          }
+          if (picking || changed) return
           if (pages > 1 && (event.key === 'PageUp' || event.key === 'PageDown')) {
             event.preventDefault()
             changePage(event.key === 'PageUp' ? -10 : 10)
@@ -92,9 +138,9 @@ export function FindGames({ close, field, game, hint, pagination, platform }: Re
         width='34rem'
       >
         <Dialog.Title>{t('esde.browse.find')} · {t(platformMap[platform].displayNameI18nKey)}</Dialog.Title>
-        <form className='grid gap-4' onSubmit={apply} ref={form}>
+        <form className='grid grid-cols-1 gap-4' onSubmit={apply} ref={form}>
           <div className='flex flex-wrap items-end gap-3'>
-            <label className='grid min-w-0 flex-[1_1_14rem] gap-1 font-medium'>
+            <label className='grid min-w-0 flex-[1_1_11rem] gap-1 font-medium'>
               {t('esde.browse.allPages')}
               <TextField.Root
                 autoComplete='off'
@@ -103,7 +149,11 @@ export function FindGames({ close, field, game, hint, pagination, platform }: Re
                 inputMode='search'
                 maxLength={platformGameFilterMaxLength}
                 onChange={(event) => setDraft(event.currentTarget.value)}
+                onCompositionEnd={() => { composing.current = false }}
+                onCompositionStart={() => { composing.current = true }}
+                onFocus={() => setPicking(false)}
                 placeholder={t('platformFilter.label')}
+                ref={input}
                 size='3'
                 spellCheck={false}
                 type='search'
@@ -113,16 +163,34 @@ export function FindGames({ close, field, game, hint, pagination, platform }: Re
               </TextField.Root>
             </label>
             <Button
+              aria-label={t('common.keyboard')}
+              aria-pressed={picking}
+              data-testid='esde-find-keyboard'
+              icon={<Keyboard20Regular aria-hidden />}
+              onClick={toggleKeyboard}
+              title={t('common.keyboard')}
+              variant={picking ? 'solid' : 'soft'}
+            />
+            <Button
               aria-pressed={favorite}
               data-testid='esde-find-favorites'
               icon={favorite ? <Heart20Filled aria-hidden /> : <Heart20Regular aria-hidden />}
               onClick={() => setFavorite(!favorite)}
+              ref={favorites}
               variant={favorite ? 'soft' : 'outline'}
             >
               {t('esde.browse.favorites')}
             </Button>
           </div>
-          {pages > 1 ? (
+          {picking ? (
+            <SearchKeyboard
+              change={(text) => setDraft(text.slice(0, platformGameFilterMaxLength))}
+              done={toggleKeyboard}
+              grid={grid}
+              text={draft}
+            />
+          ) : null}
+          {!picking && pages > 1 ? (
             <div className='flex flex-wrap items-center gap-2'>
               <label className='flex flex-wrap items-center gap-2 font-medium'>
                 {t('esde.browse.goToPage')}
@@ -149,7 +217,28 @@ export function FindGames({ close, field, game, hint, pagination, platform }: Re
               </span>
             </div>
           ) : null}
-          {total > 1 ? (
+          {!picking ? (
+            <div className='grid grid-cols-2 items-end gap-3'>
+              <Field className='min-w-0' label={t('esde.browse.initial')}>
+                <Select data-testid='esde-find-initial' onChange={(_, { value }) => setInitial(value)} size='large' value={initial}>
+                  <option value=''>{t('esde.browse.anyInitial')}</option>
+                  {Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (letter) => (
+                    <option key={letter} value={letter}>{letter}</option>
+                  ))}
+                  <option value='#'># · {t('esde.browse.otherInitials')}</option>
+                </Select>
+              </Field>
+              <Field className='min-w-0' label={t('common.sortBy')}>
+                <Select data-testid='esde-find-sort' onChange={(_, { value }) => setSort(value)} size='large' value={sort}>
+                  <option value='name'>{t('esde.browse.fileName')}</option>
+                  <option value='title'>{t('esde.browse.gameTitle')}</option>
+                  <option value='added'>{t('common.dateAdded')}</option>
+                  <option value='released'>{t('common.released')}</option>
+                </Select>
+              </Field>
+            </div>
+          ) : null}
+          {!picking && total > 1 ? (
             <div className='flex flex-wrap gap-2'>
               <Button className='flex-1' disabled={changed} onClick={() => jump(false)} variant='outline'>
                 {hint('first')} {t('esde.browse.firstGame')}
@@ -163,17 +252,17 @@ export function FindGames({ close, field, game, hint, pagination, platform }: Re
             <Button
               className='me-auto'
               data-testid='esde-find-clear'
-              disabled={!game.filter && !game.favorite && !changed}
+              disabled={!filtered && !filter && !favorite && !initial}
               onClick={() => {
-                if (game.filter || game.favorite) game.search()
+                if (filtered) game.search()
                 close()
               }}
               variant='ghost'
             >
               {t('esde.browse.clear')}
             </Button>
-            <Button onClick={close} variant='outline'>{t('common.cancel')}</Button>
-            <Button data-testid='esde-find-apply' type='submit'>{t('esde.browse.apply')}</Button>
+            <Button onClick={back} variant='outline'>{t(picking ? 'common.back' : 'common.cancel')}</Button>
+            {picking ? null : <Button data-testid='esde-find-apply' type='submit'>{t('esde.browse.apply')}</Button>}
           </div>
         </form>
       </Dialog.Content>

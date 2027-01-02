@@ -1,32 +1,38 @@
 import { IconButton, TextField } from '#@/ui/index.ts'
+import { clsx } from 'clsx'
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { NavigationType, useHref, useLocation, useNavigate, useNavigation, useNavigationType } from 'react-router'
+import { NavigationType, useLoaderData, useLocation, useNavigate, useNavigation, useNavigationType } from 'react-router'
+import type { loader } from '#@/pages/routes/library-platform.tsx'
 import {
   normalizePlatformGameFilter,
   platformGameFilterMaxLength,
   platformGameFilterParam,
 } from '#@/utils/isomorphic/platform-game-filter.ts'
 import { useIsApple } from '../../hooks/use-is-apple.ts'
+import { PlatformGameOptions, type PlatformOption } from './platform-game-options.tsx'
 
 function getFilter(search: string) {
   return normalizePlatformGameFilter(new URLSearchParams(search).get(platformGameFilterParam))
 }
 
-export function PlatformGameFilter({ gameFilter }: Readonly<{ gameFilter: string }>) {
+export function PlatformGameFilter() {
   const { t } = useTranslation()
+  const { favorite, gameFilter, gameInitial, gameSort } = useLoaderData<typeof loader>()
   const isApple = useIsApple()
   const input = useRef<HTMLInputElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const editId = useId()
   const location = useLocation()
-  const platformHref = useHref(location.pathname)
   const navigation = useNavigation()
   const navigationType = useNavigationType()
   const navigate = useNavigate()
   const [draft, setDraft] = useState(gameFilter)
   const [composing, setComposing] = useState(false)
   const [previousLocation, setPreviousLocation] = useState(location)
+  const pending = navigation.location?.state?.platformGameFilter === editId ? navigation.location : undefined
+  const target = pending ?? location
+  const search = new URLSearchParams(target.search)
 
   if (previousLocation.key !== location.key) {
     setPreviousLocation(location)
@@ -39,39 +45,43 @@ export function PlatformGameFilter({ gameFilter }: Readonly<{ gameFilter: string
     }
   }
 
-  async function applyFilter(value: string) {
-    const nextLocation = navigation.location ?? location
-    if (nextLocation.pathname !== location.pathname && nextLocation.pathname !== platformHref) {
-      return
-    }
+  async function applyFilter(value: string, option?: { name: PlatformOption; value: string }) {
+    // Compose rapid changes on this shelf, but never supersede navigation away from it.
+    if (navigation.location && !pending) return
     const filter = normalizePlatformGameFilter(value)
-    if (filter === getFilter(nextLocation.search)) {
+    const params = new URLSearchParams(search)
+    if (filter !== getFilter(target.search)) {
+      if (filter) params.set(platformGameFilterParam, filter)
+      else params.delete(platformGameFilterParam)
+    } else if (!option) {
       return
     }
-
-    const params = new URLSearchParams(nextLocation.search)
-    if (filter) {
-      params.set(platformGameFilterParam, filter)
-    } else {
-      params.delete(platformGameFilterParam)
+    if (option) {
+      if (option.value) params.set(option.name, option.value)
+      else params.delete(option.name)
     }
     params.delete('page')
     await navigate(
-      { hash: nextLocation.hash, search: params.toString() },
-      { preventScrollReset: true, replace: true, state: { platformGameFilter: editId } },
+      { hash: target.hash, search: params.toString() },
+      { preventScrollReset: true, replace: !option, state: { platformGameFilter: editId } },
     )
+  }
+
+  function changeOption(name: PlatformOption, value: string) {
+    clearTimeout(timer.current)
+    void applyFilter(composing ? gameFilter : draft, { name, value })
   }
 
   const applyDebouncedFilter = useEffectEvent(applyFilter)
   useEffect(() => {
-    if (!composing) {
+    if (!composing && navigation.state === 'idle' && normalizePlatformGameFilter(draft) !== gameFilter) {
       const timeout = setTimeout(async () => {
         await applyDebouncedFilter(draft)
       }, 250)
       timer.current = timeout
       return () => clearTimeout(timeout)
     }
-  }, [composing, draft])
+  }, [composing, draft, gameFilter, navigation.state])
 
   async function clearFilter() {
     clearTimeout(timer.current)
@@ -102,13 +112,18 @@ export function PlatformGameFilter({ gameFilter }: Readonly<{ gameFilter: string
   const label = t('platformFilter.label')
 
   return (
-    <div className='lg:px-4'>
+    <div
+      className={clsx(
+        'grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-2 lg:flex lg:flex-wrap lg:px-4',
+        'min-[34rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto_auto]',
+      )}
+    >
       <label className='sr-only' htmlFor='platform-game-search'>
         {label}
       </label>
       <TextField.Root
         autoComplete='off'
-        className='w-full sm:max-w-72'
+        className='col-span-full w-full max-sm:landscape:px-2! min-[34rem]:col-span-1 lg:max-w-72 lg:flex-[1_1_12rem]'
         data-1p-ignore='true'
         data-form-type='other'
         data-lpignore='true'
@@ -130,17 +145,20 @@ export function PlatformGameFilter({ gameFilter }: Readonly<{ gameFilter: string
         }}
         placeholder={label}
         ref={input}
+        size='3'
         spellCheck={false}
         type='search'
         value={draft}
       >
-        <TextField.Slot>
+        <TextField.Slot className='max-sm:landscape:hidden!'>
           <span aria-hidden className='icon-[mdi--magnify] size-4' />
         </TextField.Slot>
         {draft ? (
           <TextField.Slot>
             <IconButton
               aria-label={t('platformFilter.clear')}
+              className='max-lg:size-9!'
+              data-sn-enabled
               onClick={clearFilter}
               size='1'
               type='button'
@@ -151,6 +169,13 @@ export function PlatformGameFilter({ gameFilter }: Readonly<{ gameFilter: string
           </TextField.Slot>
         ) : null}
       </TextField.Root>
+      <PlatformGameOptions
+        change={changeOption}
+        descending={search.get('direction') === 'desc'}
+        favorite={pending ? search.get('favorite') === '1' : Boolean(favorite)}
+        initial={pending ? (search.get('initial') ?? '').toUpperCase() : gameInitial}
+        sort={pending ? search.get('sort') || 'name' : gameSort}
+      />
     </div>
   )
 }

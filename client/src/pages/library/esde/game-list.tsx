@@ -16,18 +16,20 @@ import { useBrowseKey, type GameView } from './browse-state.ts'
 import { GameDetails } from './game-details.tsx'
 import { requestGameLaunch, useGameListReturn } from './game-launch.ts'
 import { GamePreview } from './game-preview.tsx'
+import type { GameFilters } from './use-browse-input.ts'
+import { useGameReadinessSummaries } from './use-game-readiness.ts'
 
 function cursorSearch(search: string) {
   const params = new URLSearchParams(search)
   for (const name of Array.from(params.keys())) {
-    if (![platformGameFilterParam, 'favorite', 'sort', 'direction', 'page'].includes(name)) params.delete(name)
+    if (![platformGameFilterParam, 'favorite', 'initial', 'sort', 'direction', 'page'].includes(name)) params.delete(name)
   }
   return params.toString()
 }
 
 export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
   const { t } = useTranslation()
-  const { favorite, gameFilter, pagination, platform, roms } = useLoaderData<typeof loader>()
+  const { favorite, gameFilter, gameInitial, gameSort, pagination, platform, roms } = useLoaderData<typeof loader>()
   const { position, remember } = useBrowsePosition()
   const account = useBrowseKey()
   const restore = useGameListReturn(account, view)
@@ -39,14 +41,17 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
   const { data, hideEmpty } = useMountedLibrary()
   const { hash, key, search, state } = useLocation()
   const cursor = useMemo(() => cursorSearch(search), [search])
-  const previous = roms.findIndex(({ id }) => id === (restore?.romId ?? position.games[platform]?.id))
+  const last = position.games[platform]
+  const remembered = restore?.romId ?? (last?.search === undefined || last.search === cursor ? last?.id : undefined)
+  const previous = roms.findIndex(({ id }) => id === remembered)
   const index = previous >= 0 ? previous : state?.esdeFromEnd ? roms.length - 1 : 0
   const selected = roms[index]
+  const readiness = useGameReadinessSummaries(roms)
   const inspecting = details?.from === key && details.id === selected?.id
   const detailsLabel = t('esde.browse.details')
-  const filtered = Boolean(favorite || gameFilter)
+  const filtered = Boolean(favorite || gameFilter || gameInitial)
   const offset = (pagination.current - 1) * pagination.size
-  const title = [t(platformMap[platform].displayNameI18nKey), favorite && t('nav.favorites'), gameFilter]
+  const title = [t(platformMap[platform].displayNameI18nKey), favorite && t('nav.favorites'), gameFilter, gameInitial]
     .filter(Boolean)
     .join(' · ')
 
@@ -62,12 +67,15 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
     }
   }
 
-  function applyFilters(filter = '', favorites = false) {
+  function applyFilters(next?: GameFilters) {
     const params = new URLSearchParams(search)
-    if (filter) params.set(platformGameFilterParam, filter)
+    if (next?.filter) params.set(platformGameFilterParam, next.filter)
     else params.delete(platformGameFilterParam)
-    if (favorites) params.set('favorite', '1')
+    if (next?.favorite) params.set('favorite', '1')
     else params.delete('favorite')
+    if (next?.initial) params.set('initial', next.initial)
+    else params.delete('initial')
+    if (next && next.sort !== gameSort) params.set('sort', next.sort)
     params.delete('page')
     void navigate({ hash, search: params.toString() }, { preventScrollReset: true })
   }
@@ -115,10 +123,12 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
         favorite: Boolean(favorite),
         filter: gameFilter,
         goToPage,
+        initial: gameInitial,
         inspect,
         inspecting,
         restore: previous >= 0 ? restore : undefined,
         search: applyFilters,
+        sort: gameSort,
       }}
       pagination={pagination}
       platform={platform}
@@ -132,11 +142,13 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
           {roms.map((rom, i) => {
             const active = i === index
             const name = rom.gameName || getRomGoodcodes(rom).rom || rom.fileName
-            const unavailable = rom.mountedSource && (!rom.mountedSource.available || rom.mountedSource.unsupportedReason)
+            const { action, canResume, summary } = readiness[i]
+            const description = summary || (canResume ? action : undefined)
             return (
               <div className='esde-row' key={rom.id}>
                 <Link
                   aria-current={active}
+                  aria-description={description}
                   className='esde-choice esde-game'
                   data-rom-id={rom.id}
                   data-testid='esde-game'
@@ -152,7 +164,7 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
                     }
                   }}
                   tabIndex={active ? 0 : -1}
-                  title={name}
+                  title={description ? `${name} · ${description}` : name}
                   to={getRomUrl(rom)}
                 >
                   {view === 'grid' ? (
@@ -162,7 +174,13 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
                   )}
                   <span className='esde-game-name'>{name}</span>
                   {rom.isFavorite ? <Heart20Filled aria-label={t('nav.favorites')} role='img' /> : null}
-                  {unavailable ? <Warning20Regular aria-label={t('esde.browse.unavailable', 'Unavailable')} role='img' /> : null}
+                  {summary ? (
+                    <span aria-hidden className='inline-flex shrink-0' data-testid='esde-game-readiness' title={summary}>
+                      <Warning20Regular />
+                    </span>
+                  ) : canResume ? (
+                    <span aria-hidden className='esde-game-resume' data-testid='esde-game-resume'>{action}</span>
+                  ) : null}
                 </Link>
                 <button
                   aria-haspopup='dialog'

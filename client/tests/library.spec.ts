@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test, type APIRequestContext, type Page, type Response as BrowserResponse } from '@playwright/test'
 import type { RomPage } from '../src/api/models.ts'
 import { installPad, nintendoPad, pressPad, remappedPad } from './esde/gamepad.ts'
+import { exitWithoutSaving, pauseButton, requestExit } from './exit.ts'
 import { backdrop, createPaletteCartridge } from './nes.ts'
 
 interface Account {
@@ -142,10 +143,6 @@ async function verifyLaunch(response: BrowserResponse, rom: Rom) {
   expect(Object.fromEntries(form)).toMatchObject({ core: 'fceumm', rom: rom.id })
 }
 
-function pauseButton(page: Page, name: 'Resume' | 'Save & Exit' | 'Exit') {
-  return page.locator('.game-overlay').getByRole('button', { name, exact: true })
-}
-
 test('FCEUmm plays an uploaded cartridge and restores the saved machine in a new browser context', async ({
   baseURL,
   browser,
@@ -193,6 +190,24 @@ test('FCEUmm plays an uploaded cartridge and restores the saved machine in a new
     return { state, bytes }
   })
 
+  await test.step('Recent and Find both offer Resume after Save & Exit', async () => {
+    await page.goto('library')
+    await page.getByTestId('esde-toggle').click()
+    await expect(page.getByTestId('esde-carousel')).toBeVisible()
+    await page.keyboard.press('/')
+    const dialog = page.getByTestId('esde-search-dialog')
+    const result = dialog.getByTestId('esde-search-result')
+    const title = rom.fileName.replace(/\.nes$/u, '')
+    for (const source of ['Recent', 'Results']) {
+      if (source === 'Results') await dialog.getByTestId('esde-search-input').fill(title)
+      await expect(dialog.getByTestId('esde-search-status')).toHaveText(`${source} · 1`)
+      await expect(result).toHaveAttribute('data-rom-id', rom.id)
+      await expect(result).toHaveAccessibleName(`${title} · NES · Resume`)
+      await expect(result.getByTestId('esde-search-resume')).toBeVisible()
+      await expect(dialog.locator('.esde-search-play')).toHaveText('Enter Resume')
+    }
+  })
+
   await page.close()
   const fresh = await browser.newContext({ baseURL, locale: 'en-US' })
   try {
@@ -222,9 +237,28 @@ test('FCEUmm plays an uploaded cartridge and restores the saved machine in a new
       } finally {
         await next.mouse.up()
       }
+    })
+
+    await test.step('A failed exit save keeps the session open and can be retried in place', async () => {
       await next.keyboard.press('Escape')
-      await pauseButton(next, 'Exit').click()
-      await expect(next.locator('canvas#canvas')).not.toBeAttached()
+      const canvas = next.locator('canvas#canvas')
+      const session = await canvas.evaluateHandle(node => node)
+      const dialog = await requestExit(next)
+      const save = dialog.getByRole('button', { name: 'Save & Exit' })
+      await next.route('api/v1/states', route => route.fulfill({ status: 503 }), { times: 1 })
+      const [failed] = await Promise.all([next.waitForResponse('api/v1/states'), save.click()])
+      expect(failed.request().method()).toBe('POST')
+      expect(failed.status()).toBe(503)
+      await expect(dialog.getByRole('alert')).toContainText('Try again or keep playing.')
+      expect(await session.evaluate(node => node.isConnected)).toBe(true)
+      await expect(save).toBeEnabled()
+      const retry = await postFromPage(next, 'states', () => save.click())
+      const state = await retry.json()
+      expect(state).toMatchObject({ romId: rom.id, userId: rom.userId, type: 'manual' })
+      await expect(dialog).not.toBeAttached()
+      await expect(canvas).not.toBeAttached()
+      const states = await next.request.get(`api/v1/roms/${rom.id}/states?type=manual`)
+      expect(await states.json()).toEqual([expect.objectContaining({ id: state.id }), expect.objectContaining({ id: saved.state.id })])
     })
   } finally {
     await fresh.close()
@@ -396,6 +430,8 @@ test.describe('ES-DE discovery', () => {
     await expect(page).toHaveURL(`library/platform/${target.platform}/rom/${target.fileName}?rom_id=${target.id}`)
     await expect(player).toHaveAttribute('data-rom-id', target.id)
     await expect(player.getByRole('alert')).toBeVisible()
+    await expect(player.getByTestId('esde-player-retry')).toHaveAccessibleName('Retry')
+    await expect(player.getByTestId('esde-player-check-help')).not.toBeAttached()
     await pressPad(page, 2)
     await expect(page).toHaveURL('library')
     await expect(input).toHaveValue('Palette')
@@ -531,6 +567,64 @@ test.describe('ES-DE discovery', () => {
     await selected(start.id)
   })
 
+  test('a failed game page loader keeps mapped Retry and Back without starting a game', async ({ page }) => {
+    const [, game] = (await paletteShelf(page, 2)).values()
+    const pad = { ...remappedPad['Synthetic controller'], input_player1_left_btn: '8', input_player1_l3_btn: '14' }
+    const data = { input: { gamepadMappings: { 'Synthetic controller': pad } } }
+    await expect(await page.request.post('api/v1/preference', { data })).toBeOK()
+    const shelf = 'library/platform/nes?filter=Palette'
+    await page.goto(shelf)
+    await page.getByTestId('esde-toggle').click()
+    const rows = page.getByTestId('esde-game')
+    await expect(rows.first()).toBeFocused()
+    await pressPad(page, 13)
+    const selected = rows.last()
+    await expect(selected).toHaveAttribute('data-rom-id', game.id)
+    await expect(selected).toBeFocused()
+
+    let loads = 0
+    const activity: string[] = []
+    const loader = `/library/platform/nes/rom/${game.fileName}.data`
+    await page.route(url => url.pathname.endsWith(loader) && url.searchParams.get('rom_id') === game.id, route => {
+      loads++
+      return route.fulfill({ status: 503 })
+    })
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (
+        path.endsWith(filePath(game.fileId)) || path.endsWith('/fceumm_libretro.zip') ||
+        (request.method() === 'POST' && /\/(?:states|launch_records)$/u.test(path))
+      ) activity.push(path)
+    })
+    const retry = page.getByTestId('esde-player-retry')
+    await pressPad(page, 3, 'down')
+    try {
+      await expect(retry).toBeFocused()
+      await expect(retry).toHaveAccessibleName('Retry')
+      await page.evaluate(() => new Promise<number>(resolve => requestAnimationFrame(resolve)))
+    } finally {
+      await pressPad(page, 3, 'up')
+    }
+    expect(loads, 'Holding confirm through the route change must not retry').toBe(1)
+    await pressPad(page, 8)
+    await expect(page.getByTestId('esde-player-back')).toBeFocused()
+    await pressPad(page, 15)
+    await expect(retry).toBeFocused()
+    await pressPad(page, 3)
+    await expect.poll(() => loads).toBe(2)
+    await expect(retry).toBeFocused()
+    await pressPad(page, 2)
+    await expect(page).toHaveURL(shelf)
+    await expect(selected).toBeFocused()
+    await expect(selected).toHaveAttribute('data-rom-id', game.id)
+    await expect(selected).toHaveAttribute('aria-current', 'true')
+    expect(loads).toBe(2)
+    expect(activity).toEqual([])
+    const launches = await page.request.get('api/v1/launch_records')
+    await expect(launches).toBeOK()
+    expect(await launches.json()).toMatchObject({ roms: [] })
+  })
+
   test('Nintendo confirm enters once; remapped buttons work in Find and launch recovery', async ({ page }) => {
     const [game] = (await paletteShelf(page, 1)).values()
     const data = { ui: { platforms: ['nes', 'gamegear', 'sega32x'] } }
@@ -646,9 +740,11 @@ test.describe('ES-DE direct play', () => {
       return seen
     })
     let launches = 0
+    let saves = 0
     const records = new URL('api/v1/launch_records', baseURL).href
     page.on('request', request => {
       if (request.method() === 'POST' && request.url() === records) launches++
+      if (request.method() === 'POST' && request.url().endsWith('/api/v1/states')) saves++
     })
 
     async function play(game: Rom, activate: () => Promise<void>, color: 'red' | 'green', label: string) {
@@ -674,6 +770,7 @@ test.describe('ES-DE direct play', () => {
       await expect.poll(readScroll).toBe(scroll)
       expect(await classic.jsonValue(), 'No Classic page between ES-DE selection and return').toEqual([])
       expect(launches).toBe(count)
+      expect(saves, 'Only the explicit Save & Exit may create a snapshot').toBe(count ? 1 : 0)
     }
 
     await test.step('I and Escape inspect the scrolled row in place without starting a session', async () => {
@@ -695,6 +792,12 @@ test.describe('ES-DE direct play', () => {
         await page.keyboard.up('x')
       }
       await page.keyboard.press('Escape')
+      const confirmation = await requestExit(page)
+      await page.keyboard.press('Escape')
+      await expect(confirmation).not.toBeAttached()
+      await expect(pauseButton(page, 'Exit')).toBeFocused()
+      await expect(player).toHaveAttribute('data-status', 'playing')
+      expect(saves).toBe(0)
       const response = await postFromPage(page, 'states', () => pauseButton(page, 'Save & Exit').click())
       const state = await response.json()
       expect(state).toMatchObject({ core: 'fceumm', romId: rom.id, userId: rom.userId, type: 'manual' })
@@ -714,7 +817,10 @@ test.describe('ES-DE direct play', () => {
     })
 
     await test.step('Start fresh boots red without fetching or replacing the green snapshot', async () => {
-      await expect(page.locator('.esde-hints > span').first()).toHaveText('Enter Play')
+      await expect(current.getByTestId('esde-game-resume')).toBeVisible()
+      await expect(current).toHaveAccessibleDescription(/Resume/u)
+      await expect(page.locator('.esde-hints > span').first()).toHaveText('Enter Resume')
+      await expect(rows.last().getByTestId('esde-game-resume')).not.toBeAttached()
       await page.keyboard.press('i')
       await expect(resume).toBeFocused()
       await expect(resume).toHaveAccessibleName('Resume')
@@ -723,7 +829,7 @@ test.describe('ES-DE direct play', () => {
       expect(launches).toBe(1)
       await play(rom, () => fresh.tap(), 'red', 'ESDE start fresh')
       await page.keyboard.press('Escape')
-      await pauseButton(page, 'Exit').click()
+      await exitWithoutSaving(page)
       await returned(rom, 2)
       expect(reads, 'Neither Details nor Start fresh may fetch a saved machine').toEqual([])
       const states = await page.request.get(`api/v1/roms/${rom.id}/states?type=manual`)
@@ -741,7 +847,7 @@ test.describe('ES-DE direct play', () => {
       expect(state.ok()).toBe(true)
       expect(reads).toContain('GET')
       await page.keyboard.press('Escape')
-      await pauseButton(page, 'Exit').click()
+      await exitWithoutSaving(page)
       await returned(rom, 3)
       await page.keyboard.press('ArrowUp')
       await expect(rows.nth(games.size - 3)).toHaveAttribute('aria-current', 'true')
@@ -757,7 +863,7 @@ test.describe('ES-DE direct play', () => {
       expect(launches).toBe(3)
       await play(rom, () => page.keyboard.press('Enter'), 'green', 'ESDE Details resume')
       await page.keyboard.press('Escape')
-      await pauseButton(page, 'Exit').click()
+      await exitWithoutSaving(page)
       await returned(rom, 4)
     })
 
@@ -770,15 +876,35 @@ test.describe('ES-DE direct play', () => {
       await page.unroute(path)
       await play(other, () => page.getByTestId('esde-player-retry').click(), 'red', 'ESDE retry')
       await page.keyboard.press('Escape')
-      await pauseButton(page, 'Exit').click()
+      await exitWithoutSaving(page)
       await returned(other, 5)
     })
 
-    await test.step('Tap a different row; only the original activation launches', async () => {
+    await test.step('Browser Back protects an unsaved session; history never replays the original tap', async () => {
       await play(rom, () => selected.tap(), 'green', 'ESDE touch resume')
-      await page.goBack()
-      await returned(rom, 6)
       const canonical = `library/platform/nes/rom/${rom.fileName}?rom_id=${rom.id}`
+      await page.keyboard.down('z')
+      try {
+        await expectFrame(page, 'blue', 'ESDE unsaved change before Back')
+      } finally {
+        await page.keyboard.up('z')
+      }
+      const confirmation = page.getByRole('alertdialog', { name: 'Exit game?' })
+      const cancel = confirmation.getByRole('button', { name: 'Cancel' })
+      await page.goBack()
+      await expect(cancel).toBeFocused()
+      await cancel.tap()
+      await expect(confirmation).not.toBeAttached()
+      await expect(page.locator('.game-overlay')).not.toBeAttached()
+      await expect(page).toHaveURL(canonical)
+      await expect(player).toHaveAttribute('data-status', 'playing')
+      await expectFrame(page, 'blue', 'ESDE unsaved change after Cancel')
+      expect(launches).toBe(6)
+
+      await page.goBack()
+      await expect(cancel).toBeFocused()
+      await confirmation.getByRole('button', { name: 'Exit without saving' }).tap()
+      await returned(rom, 6)
       for (const navigate of [() => page.goForward(), () => page.reload(), () => page.goto(canonical)]) {
         await navigate()
         await expect(page).toHaveURL(canonical)
@@ -787,6 +913,7 @@ test.describe('ES-DE direct play', () => {
         await expect(player).not.toBeAttached()
         await expect(page.locator('canvas#canvas')).not.toBeAttached()
         expect(launches).toBe(6)
+        expect(saves).toBe(1)
       }
     })
   })

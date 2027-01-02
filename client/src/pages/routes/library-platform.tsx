@@ -5,6 +5,8 @@ import { loadPageData, type LibraryLoaderData } from '#@/utils/client/loader-dat
 interface PlatformData extends LibraryLoaderData, RomPage {
   favorite?: boolean
   gameFilter: string
+  gameInitial: string
+  gameSort: string
   platform: PlatformName
 }
 

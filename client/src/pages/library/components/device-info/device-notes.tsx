@@ -39,14 +39,14 @@ export function DeviceNotes({ notes }: Readonly<{ notes: string }>) {
       <div
         className={clsx(
           'prose max-w-none text-justify font-serif text-sm leading-relaxed whitespace-pre-line text-(--color-text)/70 lg:px-8',
-          { 'line-clamp-5': !expanded },
+          { 'lg:line-clamp-5': !expanded },
         )}
         ref={ref}
       >
         {notes}
       </div>
 
-      <div className='relative mt-1 flex justify-end lg:px-6'>
+      <div className='relative mt-1 hidden justify-end lg:flex lg:px-6'>
         <div className='absolute -mt-1.5'>
           {showButton ? (
             <Button data-sn-enabled onClick={() => setExpanded(!expanded)} size='1' type='button' variant='ghost'>

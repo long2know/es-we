@@ -10,6 +10,92 @@ public sealed class Saves
     private static readonly object Empty = new { data = (string?)null, version = (string?)null };
 
     [Fact]
+    public async Task ResumeHintsUseTheViewerAndCurrentCoreNotTheOwnerOrLastLaunch()
+    {
+        await using var site = new TestSite();
+        await site.StartAsync();
+        using var owner = site.Client();
+        using var reader = site.Client("shared");
+        var id = (await owner.UploadRom()).Text("id");
+        var personal = await owner.Api("POST", "states", State(id));
+        var alternate = await reader.Api("POST", "states", State(id, core: "nestopia"));
+        await reader.Api("POST", "states", State(id, "auto"));
+        foreach (var account in new[] { owner, reader })
+            await account.Api("POST", "launch_records", Form(("rom", id), ("core", "fceumm")));
+
+        await Check(owner, true);
+        await Check(reader, false);
+        var preference = $"preference/roms/{id}/core";
+        await reader.Api("PUT", preference, new { core = "nestopia" });
+        await Check(reader, true);
+        await Check(owner, true);
+        await reader.Api("POST", "preference", new { emulator = new { platform = new { nes = new { core = "nestopia" } } } });
+        await reader.Api("PUT", preference, new { core = "fceumm" });
+        await Check(reader, false);
+        await reader.Api("PUT", preference, new { core = (string?)null });
+        await Check(reader, true);
+        await reader.Api("DELETE", $"states/{alternate.Text("id")}");
+        await Check(reader, false);
+        Assert.Equal(3L, site.Sql("SELECT count(*) FROM states"));
+        Assert.Equal(2L, site.Sql("SELECT count(*) FROM launch_records"));
+
+        async Task Check(HttpClient http, bool expected)
+        {
+            var home = await http.Page("/library");
+            Assert.Equal(expected, home.GetProperty("state").ValueKind == JsonValueKind.Object);
+            var recent = home.GetProperty("recentlyLaunchedRoms").Single();
+            Assert.Equal("fceumm", recent.Text("core"));
+            foreach (var row in new[]
+            {
+                (await http.Page("/library/platform/nes")).Rom("Pulse.nes"),
+                (await http.Get("roms/search?query=Pulse")).Rom("Pulse.nes"),
+                (await http.Get("launch_records")).Rom("Pulse.nes"),
+                home.GetProperty("newAddedRoms").Single(), recent
+            })
+            {
+                Assert.Equal(id, row.Text("id"));
+                Assert.Equal(expected, row.TryGetProperty("canResume", out var hint));
+                if (expected) Assert.True(hint.GetBoolean());
+                Assert.False(row.TryGetProperty("state", out _));
+                Assert.DoesNotContain("states/", row.GetRawText());
+                Assert.DoesNotContain(personal.Text("id"), row.GetRawText());
+                Assert.DoesNotContain(alternate.Text("id"), row.GetRawText());
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ResumeHintsExcludeDisabledCoresAndIncompatibleSnapshotMetadata()
+    {
+        await using var site = new TestSite(mounted: true);
+        site.Source("roms/atarijaguar/Pulse.j64", [1]);
+        site.Source("roms/vic20/Pulse.a0", [2]);
+        site.Source("roms/nes/Pulse.nes", Cartridge());
+        await site.StartIndexedAsync();
+        using var http = site.Client();
+        await http.Api("POST", "preference", new { ui = new { platforms = new[] { "nes", "atarijaguar", "vic20" } } });
+        var games = await http.Get("roms");
+        foreach (var (file, core) in new[]
+                 { ("Pulse.j64", "virtualjaguar"), ("Pulse.a0", "vice_xvic"), ("Pulse.nes", "fceumm") })
+            await http.Api("POST", "states", State(games.Rom(file).Text("id"), core: core));
+
+        var results = await http.Get("roms/search?query=Pulse");
+        Assert.False(results.Rom("Pulse.j64").TryGetProperty("canResume", out _));
+        Assert.False(results.Rom("Pulse.a0").TryGetProperty("canResume", out _));
+        Assert.True(results.Rom("Pulse.nes").GetProperty("canResume").GetBoolean());
+
+        // A rejected newest manual snapshot must not make the UI promise an older one.
+        var latest = await http.Api("POST", "states", State(games.Rom("Pulse.nes").Text("id")));
+        foreach (var (platform, file, playlist) in new[]
+                 { ("gb", "unused", ""), ("nes", " \t\u2000\ufeff", ""), ("nes", "unused", "{}") })
+        {
+            site.Sql("UPDATE states SET platform = $platform, file_id = $file, playlist = nullif($playlist, '') WHERE id = $id",
+                ("$id", latest.Text("id")), ("$platform", platform), ("$file", file), ("$playlist", playlist));
+            Assert.False((await http.Get("roms")).Rom("Pulse.nes").TryGetProperty("canResume", out _));
+        }
+    }
+
+    [Fact]
     public async Task StateFilesArePrivateAndAutoRetentionNeverDeletesManualSlots()
     {
         await using var site = new TestSite();
