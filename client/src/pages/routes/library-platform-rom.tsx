@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useRevalidator, useRouteError } from 'react-router'
 import type { Rom, RomPlayback } from '#@/api/models.ts'
@@ -15,12 +16,34 @@ export function ErrorBoundary() {
   const launch = usePendingGameLaunch()
   const navigate = useNavigate()
   const { revalidate, state } = useRevalidator()
+  const leaving = useRef(false)
+  const retrying = useRef(false)
   if (!launch) return <ErrorPage error={error} />
+
+  function back() {
+    if (leaving.current) return
+    leaving.current = true
+    void navigate(-1)
+  }
+
+  async function retry() {
+    if (leaving.current || retrying.current || state !== 'idle') return
+    retrying.current = true
+    try {
+      await revalidate()
+    } finally {
+      retrying.current = false
+    }
+  }
+
   return (
     <PlayerScreen
-      back={() => void navigate(-1)}
+      back={back}
+      buttons={launch.controls?.buttons ?? []}
+      cancelKey={launch.controls?.cancelKey}
+      confirmKey={launch.controls?.confirmKey}
       error={state === 'idle' ? t('error.failedToLoadEmulator') : undefined}
-      retry={state === 'idle' ? revalidate : undefined}
+      retry={state === 'idle' ? retry : undefined}
       romId={launch.romId}
     />
   )

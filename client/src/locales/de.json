@@ -219,6 +219,7 @@
   "emulator.saveAndExit": "Speichern & Beenden",
   "emulator.exitTitle": "Spiel beenden?",
   "emulator.exitWarning": "Beim Beenden geht ungespeicherter Fortschritt verloren. Speichere den Spielstand, um das nächste Mal hier weiterzuspielen.",
+  "emulator.exitWarningUnsupported": "Dieser Emulator unterstützt keine Speicherstände. Beim Beenden geht ungespeicherter Fortschritt verloren.",
   "emulator.exitWithoutSaving": "Ohne Speichern beenden",
   "emulator.saveFailed": "Der Spielstand konnte nicht gespeichert werden. Versuche es erneut oder spiele weiter.",
   "emulator.savedStates": "Gespeicherte Zustände",

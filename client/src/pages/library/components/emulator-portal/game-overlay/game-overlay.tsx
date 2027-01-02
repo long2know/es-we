@@ -1,8 +1,9 @@
-import { useEffect, useEffectEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect } from 'react'
 import { useGamepadMapping } from '#@/pages/library/hooks/use-gamepad-mapping.ts'
 import { useKeyboardMapping } from '#@/pages/library/hooks/use-keyboard-mapping.ts'
 import { getKeyNameFromCode } from '#@/pages/library/utils/keyboard.ts'
 import { Gamepad } from '#@/utils/client/gamepad.ts'
+import { useEmulatorSession } from '../emulator-session-provider.tsx'
 import { useGameOverlay } from '../hooks/use-game-overlay.ts'
 import { GameOverlayContent } from './game-overlay-content.tsx'
 import { GameOverlayController } from './game-overlay-controller.tsx'
@@ -11,7 +12,18 @@ import { GameOverlayVirtualGamepad } from './game-overlay-virtual-gamepad.tsx'
 export function GameOverlay() {
   const keyboardMapping = useKeyboardMapping()
   const gamepadMapping = useGamepadMapping()
-  const { toggle } = useGameOverlay()
+  const { blocker, exitSource } = useEmulatorSession()
+  const { isPending, requestExit, toggle } = useGameOverlay()
+
+  const handleBlockedNavigation = useEffectEvent(() => {
+    if (blocker.state !== 'blocked' || exitSource) return
+    if (isPending) blocker.reset()
+    else void requestExit()
+  })
+
+  useLayoutEffect(() => {
+    handleBlockedNavigation()
+  }, [blocker])
 
   const handleKeydown = useEffectEvent(async (event: KeyboardEvent) => {
     if (getKeyNameFromCode(event.code) === keyboardMapping.$pause) {

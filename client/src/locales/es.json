@@ -219,6 +219,7 @@
   "emulator.saveAndExit": "Guardar y Salir",
   "emulator.exitTitle": "¿Salir del juego?",
   "emulator.exitWarning": "Al salir perderás el progreso no guardado. Guarda el estado para continuar desde aquí la próxima vez.",
+  "emulator.exitWarningUnsupported": "Este emulador no permite guardar estados. Al salir perderás el progreso no guardado.",
   "emulator.exitWithoutSaving": "Salir sin guardar",
   "emulator.saveFailed": "No se pudo guardar el estado. Inténtalo de nuevo o sigue jugando.",
   "emulator.savedStates": "Estados Guardados",

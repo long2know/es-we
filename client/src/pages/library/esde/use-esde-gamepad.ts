@@ -24,14 +24,14 @@ function getButtons({ confirmButton, cancelButton, gamepad }: ReturnType<typeof 
   )
 }
 
-type Buttons = ReturnType<typeof getButtons>
-export type BrowseAction = Buttons[number][1]
+export type BrowseButtons = Readonly<ReturnType<typeof getButtons>>
+export type BrowseAction = BrowseButtons[number][1]
 
 export function isDirection(action: BrowseAction) {
   return action === 'up' || action === 'down' || action === 'left' || action === 'right'
 }
 
-function readGamepad(buttons: Buttons) {
+function readGamepad(buttons: BrowseButtons) {
   const pressed = new Set<BrowseAction>()
   try {
     for (const pad of navigator.getGamepads()) {
@@ -59,24 +59,28 @@ function readGamepad(buttons: Buttons) {
 }
 
 export function useEsdeGamepad(enabled: boolean, onAction: (action: BrowseAction) => void) {
-  const [launched] = useEmulatorLaunched()
   const input = useInputMapping()
   const buttons = useMemo(() => getButtons(input), [input])
+  useMappedGamepad(enabled ? buttons : undefined, onAction)
+  return { buttons, input }
+}
+
+export function useMappedGamepad(buttons: BrowseButtons | undefined, onAction: (action: BrowseAction) => void) {
+  const [launched] = useEmulatorLaunched()
   const dispatch = useEffectEvent(onAction)
 
   useLayoutEffect(() => {
-    if (!enabled || launched || !navigator.getGamepads) {
-      return
-    }
+    if (!buttons || launched || !navigator.getGamepads) return
 
     // A button held through a route change or modal transition is not a new press.
-    let previous = readGamepad(buttons)
+    const bindings = buttons
+    let previous = readGamepad(bindings)
     let repeating: BrowseAction | undefined
     let repeatAt = Infinity
     let frame: number
     function poll(now: number) {
       frame = requestAnimationFrame(poll)
-      const pressed = readGamepad(buttons)
+      const pressed = readGamepad(bindings)
       const action = pressed.size && Array.from(pressed).find((button) => !previous.has(button))
       if (document.hidden) {
         repeating = undefined
@@ -96,7 +100,5 @@ export function useEsdeGamepad(enabled: boolean, onAction: (action: BrowseAction
     }
     frame = requestAnimationFrame(poll)
     return () => cancelAnimationFrame(frame)
-  }, [buttons, enabled, launched])
-
-  return { buttons, input }
+  }, [buttons, launched])
 }

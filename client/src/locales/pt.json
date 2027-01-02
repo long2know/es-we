@@ -219,6 +219,7 @@
   "emulator.saveAndExit": "Salvar e Sair",
   "emulator.exitTitle": "Sair do jogo?",
   "emulator.exitWarning": "Ao sair, você perderá o progresso não salvo. Salve o estado para continuar daqui na próxima vez.",
+  "emulator.exitWarningUnsupported": "Este emulador não permite salvar estados. Ao sair, você perderá o progresso não salvo.",
   "emulator.exitWithoutSaving": "Sair sem salvar",
   "emulator.saveFailed": "Não foi possível salvar o estado. Tente novamente ou continue jogando.",
   "emulator.savedStates": "Estados Salvos",

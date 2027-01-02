@@ -375,6 +375,36 @@ test('platform Find accepts controller typing and remembers the displayed title 
   expect(attempts).toEqual([])
 })
 
+test.describe('Classic on a phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+
+  test('the first game fits before scrolling and device details leave filtering usable', async ({ baseURL, page }) => {
+    const attempts = await watchLaunchesOffline(page, baseURL!)
+    await json(await page.request.post(preference, { data: { ui: { platforms: ['segacd'] } } }))
+    await page.goto('library/platform/segacd?sort=title')
+    const cards = page.locator('main .game-entry')
+    const info = page.getByTestId('classic-platform-info')
+    const details = page.getByTestId('classic-platform-details')
+    await expect(cards).toHaveCount(2)
+    await expect(cards.first()).toBeInViewport({ ratio: 1 })
+    await expect(info).toHaveAttribute('aria-expanded', 'false')
+    await expect(details).toBeHidden()
+    await info.tap()
+    await expect(info).toHaveAttribute('aria-expanded', 'true')
+    await expect(details).toBeVisible()
+    await expect(details).toContainText('Sega')
+    await info.tap()
+    await expect(info).toHaveAttribute('aria-expanded', 'false')
+    await expect(details).toBeHidden()
+    await page.locator('#platform-game-search').fill('Signal')
+    await expect(cards).toHaveCount(1)
+    await expect(cards).toContainText('Signal Garden')
+    await expect(cards).toBeInViewport({ ratio: 1 })
+    await expect(page.getByTestId('classic-sort')).toHaveValue('title')
+    expect(attempts).toEqual([])
+  })
+})
+
 test.describe('ES-DE media on a small phone', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 568 } })
 

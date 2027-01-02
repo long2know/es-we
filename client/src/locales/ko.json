@@ -219,6 +219,7 @@
   "emulator.saveAndExit": "저장하고 종료",
   "emulator.exitTitle": "게임을 종료할까요?",
   "emulator.exitWarning": "종료하면 저장하지 않은 진행 상황이 사라집니다. 상태를 저장하면 다음에 여기서 이어서 플레이할 수 있습니다.",
+  "emulator.exitWarningUnsupported": "이 에뮬레이터는 상태 저장을 지원하지 않습니다. 종료하면 저장하지 않은 진행 상황이 사라집니다.",
   "emulator.exitWithoutSaving": "저장하지 않고 종료",
   "emulator.saveFailed": "상태를 저장하지 못했습니다. 다시 시도하거나 게임을 계속하세요.",
   "emulator.savedStates": "저장된 상태",

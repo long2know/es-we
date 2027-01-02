@@ -219,6 +219,7 @@
   "emulator.saveAndExit": "Save & Exit",
   "emulator.exitTitle": "Exit game?",
   "emulator.exitWarning": "You’ll lose any unsaved progress when you exit. Save a snapshot to resume here next time.",
+  "emulator.exitWarningUnsupported": "This emulator does not support snapshots. You’ll lose any unsaved progress when you exit.",
   "emulator.exitWithoutSaving": "Exit without saving",
   "emulator.saveFailed": "Couldn’t save the snapshot. Try again or keep playing.",
   "emulator.savedStates": "Saved States",

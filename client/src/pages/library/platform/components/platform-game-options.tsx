@@ -22,11 +22,14 @@ export function PlatformGameOptions({ change, descending, favorite, initial, sor
   const { t } = useTranslation()
   const letters = useRef<HTMLSelectElement>(null)
   const direction = t(descending ? 'common.descending' : 'common.ascending')
+  const directionLabel = `${t('common.sortDirection')} · ${direction}`
+  const select = { className: 'max-lg:min-w-0 max-lg:ps-2! max-lg:pe-9!' }
+  const label = { className: 'max-lg:landscape:sr-only!' }
 
   return (
     <>
-      <div className='flex grow items-end gap-1.5 sm:grow-0'>
-        <Field className='grow' label={t('esde.browse.initial')}>
+      <div className='col-span-full flex items-end gap-1.5 max-lg:min-w-0 min-[34rem]:col-span-1'>
+        <Field className='grow max-lg:min-w-0 max-lg:grid-cols-1' label={{ ...label, children: t('esde.browse.initial') }}>
           <Select
             data-sn-default={!initial || undefined}
             data-sn-enabled
@@ -34,6 +37,7 @@ export function PlatformGameOptions({ change, descending, favorite, initial, sor
             onChange={(_, { value }) => change('initial', value)}
             onKeyDown={handleSelectKey}
             ref={letters}
+            select={select}
             size='large'
             value={initial}
           >
@@ -46,6 +50,7 @@ export function PlatformGameOptions({ change, descending, favorite, initial, sor
         </Field>
         {initial ? (
           <IconButton
+            className='max-lg:size-10! max-lg:shrink-0!'
             data-sn-default
             data-sn-enabled
             data-testid='classic-clear-initial'
@@ -61,12 +66,13 @@ export function PlatformGameOptions({ change, descending, favorite, initial, sor
           </IconButton>
         ) : null}
       </div>
-      <Field className='grow sm:grow-0' label={t('common.sortBy')}>
+      <Field className='max-lg:min-w-0 max-lg:grid-cols-1' label={{ ...label, children: t('common.sortBy') }}>
         <Select
           data-sn-enabled
           data-testid='classic-sort'
           onChange={(_, { value }) => change('sort', value)}
           onKeyDown={handleSelectKey}
+          select={select}
           size='large'
           value={sort}
         >
@@ -77,28 +83,31 @@ export function PlatformGameOptions({ change, descending, favorite, initial, sor
         </Select>
       </Field>
       <Button
-        aria-label={`${t('common.sortDirection')} · ${direction}`}
-        className='grow sm:grow-0'
+        aria-label={directionLabel}
+        className='max-lg:size-10! max-lg:p-0!'
         data-sn-enabled
         data-testid='classic-direction'
         onClick={() => change('direction', descending ? 'asc' : 'desc')}
         size='3'
+        title={directionLabel}
         variant='soft'
       >
         <span aria-hidden className={descending ? 'icon-[mdi--sort-descending]' : 'icon-[mdi--sort-ascending]'} />
-        {direction}
+        <span className='hidden lg:inline'>{direction}</span>
       </Button>
       <Button
+        aria-label={t('nav.favorites')}
         aria-pressed={favorite}
-        className='grow sm:grow-0'
+        className='max-lg:size-10! max-lg:p-0!'
         data-sn-enabled
         data-testid='classic-favorites'
         icon={favorite ? <Heart20Filled aria-hidden /> : <Heart20Regular aria-hidden />}
         onClick={() => change('favorite', favorite ? '' : '1')}
         size='3'
+        title={t('nav.favorites')}
         variant={favorite ? 'solid' : 'soft'}
       >
-        {t('nav.favorites')}
+        <span className='hidden lg:inline'>{t('nav.favorites')}</span>
       </Button>
     </>
   )

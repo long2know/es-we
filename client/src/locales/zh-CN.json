@@ -219,6 +219,7 @@
   "emulator.saveAndExit": "存档并退出",
   "emulator.exitTitle": "退出游戏？",
   "emulator.exitWarning": "退出后，未保存的进度将会丢失。创建即时存档，下次就能从这里继续游戏。",
+  "emulator.exitWarningUnsupported": "此模拟器不支持即时存档。退出后，未保存的进度将会丢失。",
   "emulator.exitWithoutSaving": "不存档直接退出",
   "emulator.saveFailed": "无法创建即时存档。请重试或继续游戏。",
   "emulator.savedStates": "已保存的状态",

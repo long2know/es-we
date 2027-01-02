@@ -1,4 +1,5 @@
 import { IconButton, TextField } from '#@/ui/index.ts'
+import { clsx } from 'clsx'
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NavigationType, useLoaderData, useLocation, useNavigate, useNavigation, useNavigationType } from 'react-router'
@@ -111,13 +112,18 @@ export function PlatformGameFilter() {
   const label = t('platformFilter.label')
 
   return (
-    <div className='flex flex-wrap items-end gap-2 lg:px-4'>
+    <div
+      className={clsx(
+        'grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-2 lg:flex lg:flex-wrap lg:px-4',
+        'min-[34rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto_auto]',
+      )}
+    >
       <label className='sr-only' htmlFor='platform-game-search'>
         {label}
       </label>
       <TextField.Root
         autoComplete='off'
-        className='w-full sm:max-w-72 sm:flex-[1_1_12rem]'
+        className='col-span-full w-full max-sm:landscape:px-2! min-[34rem]:col-span-1 lg:max-w-72 lg:flex-[1_1_12rem]'
         data-1p-ignore='true'
         data-form-type='other'
         data-lpignore='true'
@@ -144,13 +150,14 @@ export function PlatformGameFilter() {
         type='search'
         value={draft}
       >
-        <TextField.Slot>
+        <TextField.Slot className='max-sm:landscape:hidden!'>
           <span aria-hidden className='icon-[mdi--magnify] size-4' />
         </TextField.Slot>
         {draft ? (
           <TextField.Slot>
             <IconButton
               aria-label={t('platformFilter.clear')}
+              className='max-lg:size-9!'
               data-sn-enabled
               onClick={clearFilter}
               size='1'

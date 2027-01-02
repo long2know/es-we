@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '#@/ui/index.ts'
 
 interface GameExitDialogProps {
+  canSave: boolean
   error: string | false
   onCancel: () => void
   onExit: () => void
@@ -22,7 +23,9 @@ function directions(previous: string, next: string) {
   }
 }
 
-export function GameExitDialog({ error, onCancel, onExit, onSaveAndExit, pending, ref }: Readonly<GameExitDialogProps>) {
+export function GameExitDialog({
+  canSave, error, onCancel, onExit, onSaveAndExit, pending, ref,
+}: Readonly<GameExitDialogProps>) {
   const { t } = useTranslation()
   const title = useId()
   const description = useId()
@@ -48,11 +51,11 @@ export function GameExitDialog({ error, onCancel, onExit, onSaveAndExit, pending
       role='alertdialog'
     >
       <h2 className='mb-2 text-xl font-semibold' id={title}>{t('emulator.exitTitle')}</h2>
-      <p id={description}>{t('emulator.exitWarning')}</p>
+      <p id={description}>{t(canSave ? 'emulator.exitWarning' : 'emulator.exitWarningUnsupported')}</p>
       {error ? <p className='mt-3 text-(--colorStatusDangerForeground1)' role='alert'>{error}</p> : null}
       <div className='mt-5 grid gap-3 [&_button:focus]:outline-2! [&_button:focus]:outline-offset-2! [&_button:focus]:outline-(--colorStrokeFocus2)!'>
         <Button
-          {...directions('discard', 'save')}
+          {...directions('discard', canSave ? 'save' : 'discard')}
           data-exit-action='cancel'
           disabled={pending}
           onClick={onCancel}
@@ -61,18 +64,20 @@ export function GameExitDialog({ error, onCancel, onExit, onSaveAndExit, pending
         >
           {t('common.cancel')}
         </Button>
+        {canSave ? (
+          <Button
+            {...directions('cancel', 'discard')}
+            data-exit-action='save'
+            disabledFocusable={pending}
+            loading={pending}
+            onClick={onSaveAndExit}
+            size='4'
+          >
+            {t('emulator.saveAndExit')}
+          </Button>
+        ) : null}
         <Button
-          {...directions('cancel', 'discard')}
-          data-exit-action='save'
-          disabledFocusable={pending}
-          loading={pending}
-          onClick={onSaveAndExit}
-          size='4'
-        >
-          {t('emulator.saveAndExit')}
-        </Button>
-        <Button
-          {...directions('save', 'cancel')}
+          {...directions(canSave ? 'save' : 'cancel', 'cancel')}
           color='red'
           data-exit-action='discard'
           disabled={pending}

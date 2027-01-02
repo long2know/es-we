@@ -219,6 +219,7 @@
   "emulator.saveAndExit": "Uložit a ukončit",
   "emulator.exitTitle": "Ukončit hru?",
   "emulator.exitWarning": "Při ukončení ztratíte neuložený postup. Uložte stav hry a příště budete moci pokračovat z tohoto místa.",
+  "emulator.exitWarningUnsupported": "Tento emulátor nepodporuje ukládání stavu. Při ukončení ztratíte neuložený postup.",
   "emulator.exitWithoutSaving": "Ukončit bez uložení",
   "emulator.saveFailed": "Stav hry se nepodařilo uložit. Zkuste to znovu nebo pokračujte ve hře.",
   "emulator.savedStates": "Uložené stavy",

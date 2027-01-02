@@ -219,6 +219,7 @@
   "emulator.saveAndExit": "保存して終了",
   "emulator.exitTitle": "ゲームを終了しますか？",
   "emulator.exitWarning": "終了すると、保存していない進行状況は失われます。ステートを保存すると、次回ここから再開できます。",
+  "emulator.exitWarningUnsupported": "このエミュレーターはステート保存に対応していません。終了すると、保存していない進行状況は失われます。",
   "emulator.exitWithoutSaving": "保存せずに終了",
   "emulator.saveFailed": "ステートを保存できませんでした。もう一度試すか、ゲームを続けてください。",
   "emulator.savedStates": "保存状態",

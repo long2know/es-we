@@ -1,7 +1,6 @@
 import { delay } from 'es-toolkit'
 import { useStore } from 'jotai'
 import type { MouseEvent } from 'react'
-import { supportsSaveStates } from '#@/constants/core.ts'
 import { showGameOverlayContentAtom, useIsGameOverlayPendingAtom, useShowGameOverlayContent } from '#@/pages/library/atoms.ts'
 import { useIsDemo } from '#@/pages/library/hooks/use-demo.ts'
 import { focus } from '#@/pages/library/utils/spatial-navigation.ts'
@@ -13,8 +12,8 @@ export function useGameOverlay() {
   const store = useStore()
   const [visible, setVisible] = useShowGameOverlayContent()
   const [isOverlayPending, setIsPending] = useIsGameOverlayPendingAtom()
-  const { exitSource, setExitSource } = useEmulatorSession()
-  const { core, emulator, exit, inGameSave, playlistPlayback } = useEmulator()
+  const { blocker, direct, exitSource, setExitSource } = useEmulatorSession()
+  const { emulator, exit, inGameSave, playlistPlayback } = useEmulator()
   const isDemo = useIsDemo()
   const isPending = isOverlayPending || inGameSave?.phase === 'syncing'
   const { reloadStates } = useGameStates()
@@ -38,18 +37,26 @@ export function useGameOverlay() {
   async function exitGame() {
     setExitSource()
     setVisible(false)
+    if (blocker.state === 'blocked') {
+      // Replay the original transition, not DirectPlayer's separate navigate(-1).
+      if (!direct) void exit({ discard: true })
+      blocker.proceed()
+      return
+    }
     await exit({ reloadAfterExit: true })
   }
 
-  async function requestExit(event: MouseEvent<HTMLButtonElement>) {
+  async function requestExit(event?: MouseEvent<HTMLButtonElement>) {
     if (isPending || exitSource) return
-    if (isDemo || !supportsSaveStates(core)) {
+    if (isDemo) {
       await exitGame()
       return
     }
     if (!visible && !pause()) return
-    focus(visible ? event.currentTarget : emulator?.getCanvas())
-    setExitSource(visible ? 'pause' : 'toolbar')
+    if (!visible) focus(emulator?.getCanvas())
+    else if (event) focus(event.currentTarget)
+    else if (!document.activeElement?.closest('.game-overlay')) focus('.game-overlay button')
+    setExitSource(visible ? 'pause' : 'playing')
   }
 
   async function hide() {
@@ -57,6 +64,7 @@ export function useGameOverlay() {
       return
     }
     if (exitSource) {
+      if (blocker.state === 'blocked') blocker.reset()
       setExitSource()
       if (exitSource === 'pause') return
     }

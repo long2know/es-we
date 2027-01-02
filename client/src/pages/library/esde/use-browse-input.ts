@@ -5,7 +5,7 @@ import { routes } from '#@/pages/routes.ts'
 import { useEmulatorLaunched, useSettingsDialogOpen, useSpatialNavigationPaused } from '../atoms.ts'
 import { getKeyNameFromCode } from '../utils/keyboard.ts'
 import { gameViews, useBrowseMode, type GameView } from './browse-state.ts'
-import { cancelGameLaunch, getOpeningGame, type SearchPosition } from './game-launch.ts'
+import { cancelGameLaunch, getOpeningGame, type SearchPosition, useLaunchControls } from './game-launch.ts'
 import { isDirection, useEsdeGamepad, type BrowseAction } from './use-esde-gamepad.ts'
 
 const keys: Record<string, BrowseAction> = {
@@ -250,6 +250,7 @@ export function useBrowseInput(
   }
 
   const { buttons, input } = useEsdeGamepad(!blocked, handle)
+  useLaunchControls(buttons, input)
   const { cancelKey, confirmButtonStyle, confirmKey, keyboard } = input
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {

@@ -101,6 +101,7 @@ export function GameOverlayButtons() {
       ) : null}
       {exitSource ? (
         <GameExitDialog
+          canSave={canSave}
           error={saveError}
           onCancel={hide}
           onExit={finishExit}

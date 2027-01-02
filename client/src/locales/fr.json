@@ -219,6 +219,7 @@
   "emulator.saveAndExit": "Sauvegarder et quitter",
   "emulator.exitTitle": "Quitter le jeu ?",
   "emulator.exitWarning": "En quittant, vous perdrez toute progression non sauvegardée. Sauvegardez l’état pour reprendre ici la prochaine fois.",
+  "emulator.exitWarningUnsupported": "Cet émulateur ne prend pas en charge la sauvegarde d’état. En quittant, vous perdrez toute progression non sauvegardée.",
   "emulator.exitWithoutSaving": "Quitter sans sauvegarder",
   "emulator.saveFailed": "Impossible de sauvegarder l’état. Réessayez ou continuez à jouer.",
   "emulator.savedStates": "États Sauvegardés",
