@@ -33,6 +33,7 @@ services:
         EsWe__TheGamesDbApiKey: ${ESWE_THE_GAMES_DB_API_KEY:-}
         EsWe__AuthMode: ${ESWE_AUTH_MODE:-default}
         EsWe__AuthentikProxySecret: ${ESWE_AUTHENTIK_PROXY_SECRET:-}
+        EsWe__AuthentikRequireProxySecret: ${ESWE_AUTHENTIK_REQUIRE_PROXY_SECRET:-true}
         EsWe__AuthentikRequiredGroup: ${ESWE_AUTHENTIK_REQUIRED_GROUP:-}
         EsWe__AuthentikAdminUid: ${ESWE_AUTHENTIK_ADMIN_UID:-}
         EsWe__AuthentikLogoutUrl: ${ESWE_AUTHENTIK_LOGOUT_URL:-}

@@ -30,7 +30,7 @@ internal static partial class Api
 
     private static void ValidateProxySettings(EsWeOptions options)
     {
-        if (!ValidProxySecret(options.AuthentikProxySecret))
+        if (options.AuthentikRequireProxySecret && !ValidProxySecret(options.AuthentikProxySecret))
             throw new InvalidOperationException("AUTHENTIK_PROXY_SECRET must contain at least 32 printable ASCII characters");
         if (options.LocalProxySecret != "")
         {
@@ -38,7 +38,7 @@ internal static partial class Api
                 throw new InvalidOperationException("LOCAL_PROXY_SECRET is only supported in split mode");
             if (!ValidProxySecret(options.LocalProxySecret))
                 throw new InvalidOperationException("LOCAL_PROXY_SECRET must contain at least 32 printable ASCII characters");
-            if (options.LocalProxySecret == options.AuthentikProxySecret)
+            if (options.AuthentikRequireProxySecret && options.LocalProxySecret == options.AuthentikProxySecret)
                 throw new InvalidOperationException("The local and Authentik proxy secrets must be different");
         }
         if (options.AuthentikAdminUid != "" && !ValidAuthentikUid(options.AuthentikAdminUid))
@@ -96,8 +96,8 @@ internal static partial class Api
         var options = Options(c);
         var uid = ProxyHeader(c, "X-Authentik-Uid");
         var username = ProxyHeader(c, "X-Authentik-Username");
-        if (!HasProxySecret(c, options.AuthentikProxySecret) || uid is null || username is null ||
-            !ValidAuthentikUid(uid) || !ValidAuthentikName(username))
+        if ((options.AuthentikRequireProxySecret && !HasProxySecret(c, options.AuthentikProxySecret)) ||
+            uid is null || username is null || !ValidAuthentikUid(uid) || !ValidAuthentikName(username))
             throw new ApiError(401, "Authentication required");
         if (options.AuthentikRequiredGroup != "" &&
             ProxyHeader(c, "X-Authentik-Groups")?.Split('|').Contains(options.AuthentikRequiredGroup) != true)

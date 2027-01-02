@@ -193,6 +193,69 @@ public sealed class Accounts
     }
 
     [Theory]
+    [InlineData(null, "")]
+    [InlineData("true", "too-short")]
+    public async Task AuthentikRejectsInvalidProxySecretsUnlessExplicitlyDisabled(string? required, string secret)
+    {
+        await using var site = new TestSite();
+        site.EsWeSettings["AuthMode"] = "authentik";
+        site.EsWeSettings["AuthentikProxySecret"] = secret;
+        if (required != null) site.EsWeSettings["AuthentikRequireProxySecret"] = required;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(site.StartAsync);
+        Assert.Contains("AUTHENTIK_PROXY_SECRET must contain at least 32 printable ASCII characters", error.Message);
+    }
+
+    [Theory]
+    [InlineData("authentik", "")]
+    [InlineData("external", "stale")]
+    public async Task OptionalProxySecretStillRequiresAuthentikIdentityGroupAndAdminUid(string mode, string secret)
+    {
+        await using var site = new TestSite(mounted: true);
+        site.EsWeSettings["AuthMode"] = mode;
+        site.EsWeSettings["AuthentikRequireProxySecret"] = "false";
+        site.EsWeSettings["AuthentikProxySecret"] = secret;
+        site.EsWeSettings["AuthentikRequiredGroup"] = "Players";
+        site.EsWeSettings["AuthentikAdminUid"] = "admin";
+        await site.StartAsync();
+        using var http = site.Client();
+        await http.Error("GET", "users/current", 401, "Authentication required", null, ("X-Authentik-Username", "Player"));
+        http.DefaultRequestHeaders.Add("X-Authentik-Uid", "member");
+        await http.Error("GET", "users/current", 401, "Authentication required");
+        http.DefaultRequestHeaders.Add("X-Authentik-Username", "Player");
+        await http.Error("GET", "users/current", 403, "Forbidden", null, ("X-Authentik-Groups", "NotPlayers"));
+        Assert.Equal(0L, site.Sql("SELECT count(*) FROM oidc_identities"));
+
+        http.DefaultRequestHeaders.Add("X-Authentik-Groups", "Staff|Players");
+        var member = await http.Get("users/current");
+        Assert.Equal("Player", member.Text("username"));
+        Assert.NotEqual("owner", member.Text("id"));
+        await http.Error("GET", "mounted-library/hidden", 403, "Forbidden");
+        http.DefaultRequestHeaders.Add("X-RetroAssembly-Proxy-Secret", "ignored");
+        (await http.Api("GET", "mounted-library/hidden", null, 200, ("X-Authentik-Uid", "admin"))).Is(Array.Empty<object>());
+    }
+
+    [Fact]
+    public async Task DisablingTheAuthentikSecretKeepsSplitLocalProxyAuthenticationIndependent()
+    {
+        var local = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var site = new TestSite();
+        site.EsWeSettings["AuthMode"] = "split";
+        site.EsWeSettings["AuthentikRequireProxySecret"] = "false";
+        site.EsWeSettings["AuthentikProxySecret"] = local;
+        site.EsWeSettings["LocalProxySecret"] = local;
+        await site.StartAsync();
+        using var http = site.Client();
+        http.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
+        await http.Error("GET", "users/current", 401, "Authentication required");
+        await http.Error("GET", "users/current", 401, "Authentication required", null, ("X-RetroAssembly-Proxy-Secret", "wrong"));
+        var owner = await http.Api("GET", "users/current", null, 200, ("X-RetroAssembly-Proxy-Secret", local));
+        Assert.Equal("owner", owner.Text("id"));
+        var remote = await http.Api("GET", "users/current", null, 200,
+            ("X-Authentik-Uid", "remote"), ("X-Authentik-Username", "Player"));
+        Assert.NotEqual("owner", remote.Text("id"));
+    }
+
+    [Theory]
     [InlineData("authentik")]
     [InlineData("external")]
     [InlineData("split")]
@@ -213,9 +276,12 @@ public sealed class Accounts
         }
         using var missing = await http.Request("GET", "api/v1/users/current", status: 401);
         missing.Private();
-        http.DefaultRequestHeaders.Add("X-RetroAssembly-Proxy-Secret", secret);
         http.DefaultRequestHeaders.Add("X-Authentik-Uid", "remote-1");
         http.DefaultRequestHeaders.Add("X-Authentik-Username", "Player");
+        await http.Error("GET", "users/current", 401, "Authentication required", null, ("X-Authentik-Groups", "Players"));
+        await http.Error("GET", "users/current", 401, "Authentication required", null,
+            ("X-Authentik-Groups", "Players"), ("X-RetroAssembly-Proxy-Secret", "wrong"));
+        http.DefaultRequestHeaders.Add("X-RetroAssembly-Proxy-Secret", secret);
         using var wrongGroup = await http.Request("GET", "api/v1/users/current", null, 403,
             ("X-Authentik-Groups", "NotPlayers|Staff"));
         wrongGroup.Private();
