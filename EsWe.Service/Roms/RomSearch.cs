@@ -53,11 +53,12 @@ internal static partial class Api
         }
         var start = Boundary(offset);
         var end = Boundary(offset + size);
+        var roms = new JsonArray(results.Skip(start).Take(end - start).Select(item => Wire(item.Row)).ToArray());
         var data = new JsonObject
         {
             ["pagination"] = RomPagination(page, size, results.Length),
             ["query"] = query,
-            ["roms"] = new JsonArray(results.Skip(start).Take(end - start).Select(item => Wire(item.Row)).ToArray()),
+            ["roms"] = WithResumeHints(c, db, roms),
             ["trimmedQuery"] = trimmed
         };
         if (platform is not null)

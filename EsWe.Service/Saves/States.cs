@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dapper;
+using Microsoft.Data.Sqlite;
 
 namespace EsWe.Service;
 
@@ -50,31 +51,93 @@ internal static partial class Api
         return Results.Json(states.Select(Wire));
     }
 
+    private static bool BlocksResume(JsonNode? source) =>
+        source?["unsupportedReason"] is not null || source?["playlistIssue"] is not null;
+
+    private static int? DiscCount(JsonNode? playlist) =>
+        playlist is null ? null : (playlist["discs"] as JsonArray)?.Count ?? 0;
+
+    // Both the playback parameters and the page columns must select the same newest state before client checks.
+    private static string LatestResumeState(string prefix) => $"""
+        WHERE s.user_id = @UserId AND s.rom_id = {prefix}RomId AND s.status = 1 AND s.core = {prefix}Core
+          AND CASE WHEN {prefix}Discs IS NULL THEN s.type = 'manual'
+                   WHEN json_valid(s.playlist) THEN json_extract(s.playlist, '$.revision') = {prefix}Revision
+                       AND json_type(s.playlist, '$.disc') = 'integer'
+                       AND json_extract(s.playlist, '$.disc') BETWEEN 1 AND {prefix}Discs
+              END
+        ORDER BY s.created_at DESC, s.rowid DESC LIMIT 1
+        """;
+
     internal static JsonObject? ResumeState(HttpContext c, RomRow rom, string core)
     {
         var source = rom.MountedSource is null ? null : JsonNode.Parse(rom.MountedSource);
-        if (source?["unsupportedReason"] is not null || source?["playlistIssue"] is not null)
+        if (BlocksResume(source))
             return null;
         var playlist = source?["playlist"];
-        var condition = playlist is null ? "type = 'manual'" : """
-            json_valid(playlist) AND json_extract(playlist, '$.revision') = @Revision
-            AND json_type(playlist, '$.disc') = 'integer'
-            AND json_extract(playlist, '$.disc') BETWEEN 1 AND @Discs
-            """;
         using var db = Open(c);
-        var state = db.QuerySingleOrDefault<StateRow>($"""
-            SELECT * FROM states WHERE user_id = @UserId AND rom_id = @RomId
-                AND status = 1 AND core = @Core AND {condition}
-            ORDER BY created_at DESC, rowid DESC LIMIT 1
-            """, new
+        var state = db.QuerySingleOrDefault<StateRow>($"SELECT s.* FROM states s {LatestResumeState("@")}", new
         {
             UserId = User(c).Id,
             RomId = rom.Id,
             Core = core,
             Revision = playlist?["revision"]?.GetValue<string>(),
-            Discs = (playlist?["discs"] as JsonArray)?.Count ?? 0
+            Discs = DiscCount(playlist)
         });
         return state is null ? null : Wire(state);
+    }
+
+    private static JsonArray WithResumeHints(HttpContext c, SqliteConnection db, JsonArray roms)
+    {
+        var userId = User(c).Id;
+        if (userId.Length == 0) return roms;
+        var page = new List<object>();
+        for (var index = 0; index < roms.Count; index++)
+        {
+            var rom = roms[index]!;
+            var platform = rom["platform"]!.GetValue<string>();
+            var cores = Cores(platform);
+            var source = rom["mountedSource"];
+            if (cores.Length == 0 || BlocksResume(source) ||
+                source is not null && source["available"]?.GetValueKind() != JsonValueKind.True)
+                continue;
+            var playlist = source?["playlist"];
+            page.Add(new
+            {
+                index, id = rom["id"], platform, cores, core = PlatformCore(c, platform, cores),
+                revision = playlist?["revision"], discs = DiscCount(playlist)
+            });
+        }
+        if (page.Count == 0) return roms;
+
+        // Batch only the displayed rows. Return positions, never state IDs, file names or thumbnails.
+        var positions = db.Query<int>($"""
+            WITH games AS (
+                SELECT json_extract(p.value, '$.index') AS position, json_extract(p.value, '$.id') AS RomId,
+                    json_extract(p.value, '$.platform') AS platform, json_extract(p.value, '$.revision') AS Revision,
+                    json_extract(p.value, '$.discs') AS Discs, coalesce(pref.core, json_extract(p.value, '$.core')) AS Core
+                FROM json_each(@Page) p
+                LEFT JOIN rom_core_preferences pref
+                    ON pref.user_id = @UserId AND pref.rom_id = json_extract(p.value, '$.id') AND pref.status = 1
+                    AND pref.core IN (SELECT value FROM json_each(p.value, '$.cores'))
+            )
+            SELECT position FROM games game
+            WHERE game.Core NOT IN ('virtualjaguar', 'vice_xvic') AND (
+                SELECT s.platform = game.platform AND typeof(s.file_id) = 'text' AND trim(s.file_id, @Whitespace) <> ''
+                    AND s.type IN ('manual', 'auto')
+                    AND (game.Discs IS NOT NULL OR s.playlist IS NULL OR trim(s.playlist, @Whitespace) IN ('', 'null'))
+                FROM states s {LatestResumeState("game.")}
+            )
+            """, new
+        {
+            UserId = userId,
+            Page = JsonSerializer.Serialize(page),
+            // String.prototype.trim in getCompatibleSnapshot checks more than SQLite's default ASCII space.
+            Whitespace = " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006" +
+                "\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+        });
+        foreach (var index in positions)
+            roms[index]!["canResume"] = true;
+        return roms;
     }
 
     internal static JsonArray RecentlySaved(HttpContext c, int limit)

@@ -13,13 +13,13 @@ export function useGameListActions() {
   const { currentUser, env } = useGlobalLoaderData()
 
   const hasRoms = roms.length > 0
-  const isEmptyFilteredGrid = !hasRoms && Boolean(gameFilter)
+  const isPlatformPage = gameFilter !== undefined
   const isHistoryPage = pathname === routes.libraryHistory
   const isFavoritesPage = pathname === routes.libraryFavorites
   const isSharedLibrary =
     currentUser?.libraryMode === libraryModeEnum.shared &&
     !roms.some((rom) => 'mountedSource' in rom && rom.mountedSource)
-  const shouldHideActions = isDemo || isHistoryPage || (isSharedLibrary && !isEmptyFilteredGrid)
+  const shouldHideActions = isDemo || isHistoryPage || isSharedLibrary
   const isMountedOnly =
     env.RETROASSEMBLY_RUN_TIME_ENABLE_SHARED_ROM_LIBRARY === 'true' &&
     env.RETROASSEMBLY_RUN_TIME_SHARED_LIBRARY_ONLY === 'true'
@@ -35,18 +35,10 @@ export function useGameListActions() {
   const isViewingFavorites = searchParams.get('favorite') === '1'
   const sort = searchParams.get('sort') || 'name'
 
-  const showSortDropdown = hasRoms || isEmptyFilteredGrid
+  const showSortDropdown = hasRoms
   const showFavoriteButton = (!isFavoritesPage && showSortDropdown) || isViewingFavorites
 
   function buildSortLink(params: Record<string, string>) {
-    if (gameFilter !== undefined) {
-      const newParams = new URLSearchParams(searchParams)
-      newParams.delete('page')
-      for (const [key, value] of Object.entries(params)) {
-        newParams.set(key, value)
-      }
-      return [pathname, newParams].join('?')
-    }
     const newParams = new URLSearchParams(params)
     if (isViewingFavorites) {
       newParams.set('favorite', '1')
@@ -56,9 +48,6 @@ export function useGameListActions() {
 
   function getFavoriteToggleLink() {
     const params = new URLSearchParams(search)
-    if (gameFilter !== undefined) {
-      params.delete('page')
-    }
     if (isViewingFavorites) {
       params.delete('favorite')
     } else {
@@ -75,6 +64,7 @@ export function useGameListActions() {
     getFavoriteToggleLink,
     hasRoms,
     isDemo,
+    isPlatformPage,
     isViewingFavorites,
     pathname,
     roms,

@@ -2,7 +2,7 @@ import scrollIntoView from 'smooth-scroll-into-view-if-needed'
 import SpatialNavigation, { type Direction } from 'spatial-navigation-ts'
 
 function isFocusable(element: unknown): element is HTMLElement {
-  const focusableElements = [HTMLAnchorElement, HTMLButtonElement, HTMLInputElement]
+  const focusableElements = [HTMLAnchorElement, HTMLButtonElement, HTMLInputElement, HTMLSelectElement]
   const focusable =
     focusableElements.some((clazz) => element instanceof clazz) ||
     (element instanceof HTMLElement && element.getAttribute('tabindex'))
@@ -16,8 +16,12 @@ function isFocusable(element: unknown): element is HTMLElement {
 }
 
 export function click(element: unknown) {
-  const focusable = isFocusable(element)
-  if (focusable) {
+  if (!isFocusable(element)) return
+  if (element instanceof HTMLSelectElement && element.dataset.snEnabled && element.length) {
+    // A gamepad click can't open the native picker. Confirm steps through its options instead.
+    element.selectedIndex = (element.selectedIndex + 1) % element.length
+    element.dispatchEvent(new Event('change', { bubbles: true }))
+  } else {
     element.click()
   }
 }
@@ -90,7 +94,7 @@ export function move(direction?: Direction) {
 
 export function resetFocus({ force }: { force?: boolean } = {}) {
   if (!(document.activeElement instanceof HTMLElement) || !document.activeElement.dataset.snEnabled || force) {
-    const selectors = ['.game-entry', '.launch-button', '.sidebar-link.active']
+    const selectors = ['.game-entry', '.launch-button', '[data-sn-default]', '.sidebar-link.active']
     for (const selector of selectors) {
       const element = document.querySelector(selector)
       if (element) {

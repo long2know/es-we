@@ -20,7 +20,8 @@ import { GameStates } from './game-states.tsx'
 import { InGameSaveControls } from './in-game-save-controls.tsx'
 
 function handleAnimationComplete(animation: unknown) {
-  if (typeof animation === 'object' && animation && 'opacity' in animation && animation.opacity === 1) {
+  if (typeof animation === 'object' && animation && 'opacity' in animation && animation.opacity === 1 &&
+    !document.activeElement?.closest('.game-overlay')) {
     focus('.game-overlay button')
   }
 }

@@ -181,9 +181,10 @@ internal static partial class Api
             args.Add("Offset", ((long)page - 1) * pageSize);
             token.ThrowIfCancellationRequested();
             var rows = db.Query($"{SelectRom} {from} ORDER BY {order} LIMIT @Size OFFSET @Offset", args);
+            var roms = new JsonArray(rows.Cast<object>().Select(Wire).ToArray());
             return new JsonObject
             {
-                ["roms"] = new JsonArray(rows.Cast<object>().Select(Wire).ToArray()),
+                ["roms"] = WithResumeHints(c, db, roms),
                 ["pagination"] = RomPagination(page, pageSize, total)
             };
         }

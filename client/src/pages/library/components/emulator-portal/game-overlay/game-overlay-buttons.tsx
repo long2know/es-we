@@ -1,23 +1,24 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { supportsSaveStates } from '#@/constants/core.ts'
 import { useIsDemo } from '#@/pages/library/hooks/use-demo.ts'
 import { focus } from '#@/pages/library/utils/spatial-navigation.ts'
-import { useEmulatorSession } from '../emulator-session-provider.tsx'
 import { useEmulator } from '../hooks/use-emulator.ts'
 import { useGameOverlay } from '../hooks/use-game-overlay.ts'
 import { useGameStates } from '../hooks/use-game-states.ts'
+import { GameExitDialog } from './game-exit-dialog.tsx'
 import { GameOverlayButton } from './game-overlay-button.tsx'
 
 export function GameOverlayButtons() {
   const { t } = useTranslation()
-  const { core, emulator, exit, playlist } = useEmulator()
+  const { core, emulator, playlist } = useEmulator()
   const canSave = supportsSaveStates(core)
-  const { direct } = useEmulatorSession()
   const { saveManualState } = useGameStates()
-  const { hide, isPending, setIsPending } = useGameOverlay()
+  const { exitGame, exitSource, hide, isPending, requestExit, setIsPending } = useGameOverlay()
   const isDemo = useIsDemo()
+  const exitDialog = useRef<HTMLDialogElement>(null)
   const [saveFailed, setSaveFailed] = useState(false)
+  const saveError = saveFailed && (playlist ? t('error.failedToSavePlaylistState') : t('emulator.saveFailed'))
 
   async function handleClickResume() {
     await hide()
@@ -28,47 +29,30 @@ export function GameOverlayButtons() {
     emulator?.restart()
   }
 
-  async function handleClickSaveState() {
-    if (isPending) {
-      return
-    }
+  async function finishExit() {
+    // Classic restores launch-button focus before React unmounts the modal.
+    exitDialog.current?.close()
+    await exitGame()
+  }
+
+  async function saveState(andExit: boolean) {
+    if (isPending || !canSave || isDemo) return
     setSaveFailed(false)
     setIsPending(true)
     try {
       await saveManualState()
-      focus('.game-overlay button')
-    } catch (error) {
-      if (!direct && !playlist && core !== 'puae') {
-        throw error
-      }
+    } catch {
       setSaveFailed(true)
+      return
     } finally {
       setIsPending(false)
     }
-  }
-
-  async function handleClickExit() {
-    if (!direct) await hide()
-    await exit({ reloadAfterExit: true })
+    if (andExit) await finishExit()
+    else focus('.game-overlay button')
   }
 
   async function handleClickSaveExit() {
-    if (isPending) {
-      return
-    }
-    setSaveFailed(false)
-    setIsPending(true)
-    try {
-      await saveManualState()
-      await handleClickExit()
-    } catch (error) {
-      if (!direct && !playlist && core !== 'puae') {
-        throw error
-      }
-      setSaveFailed(true)
-    } finally {
-      setIsPending(false)
-    }
+    await saveState(true)
   }
 
   return (
@@ -83,7 +67,7 @@ export function GameOverlayButtons() {
       </GameOverlayButton>
 
       {canSave ? (
-        <GameOverlayButton disabled={isDemo || isPending} onClick={handleClickSaveState}>
+        <GameOverlayButton disabled={isDemo || isPending} onClick={() => saveState(false)}>
           <span className='icon-[mdi--content-save] size-5' />
           {t('emulator.saveState')}
         </GameOverlayButton>
@@ -99,7 +83,7 @@ export function GameOverlayButtons() {
       <GameOverlayButton
         dataSnRight={canSave ? undefined : '.game-overlay-buttons button:first-child'}
         disabled={isPending}
-        onClick={handleClickExit}
+        onClick={requestExit}
       >
         <span className='icon-[mdi--exit-to-app] size-5' />
         {t('common.exit')}
@@ -115,9 +99,18 @@ export function GameOverlayButtons() {
           {t('emulator.saveAndExit')}
         </GameOverlayButton>
       ) : null}
-      {saveFailed ? (
+      {exitSource ? (
+        <GameExitDialog
+          error={saveError}
+          onCancel={hide}
+          onExit={finishExit}
+          onSaveAndExit={handleClickSaveExit}
+          pending={isPending}
+          ref={exitDialog}
+        />
+      ) : saveError ? (
         <p className='text-sm text-red-300' role='alert'>
-          {playlist ? t('error.failedToSavePlaylistState') : `${t('emulator.saveState')}: ${t('common.failed')}`}
+          {saveError}
         </p>
       ) : null}
     </>

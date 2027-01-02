@@ -1,8 +1,10 @@
+import { useAtom } from 'jotai'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useNavigation, useRevalidator } from 'react-router'
 import { SWRConfig } from 'swr'
 import { metadata } from '#@/constants/metadata.ts'
+import { preferenceAtom } from '#@/pages/atoms.ts'
 import { getRomGoodcodes } from '#@/utils/client/library.ts'
 import { useSettingsDialogOpen } from '../atoms.ts'
 import { EmulatorPortal } from '../components/emulator-portal/emulator-portal.tsx'
@@ -29,7 +31,8 @@ export function DirectPlayer({ startFresh }: Readonly<{ startFresh: boolean }>) 
   const name = rom.gameName || getRomGoodcodes(rom).rom || rom.fileName
   const navigate = useNavigate()
   const navigation = useNavigation()
-  const { revalidate } = useRevalidator()
+  const { revalidate, state } = useRevalidator()
+  const [cachedPreference, setCachedPreference] = useAtom(preferenceAtom)
   const [failure, setFailure] = useState<LaunchFailure>()
   const [manual, setManual] = useState(
     () => needsLaunchGesture && navigator.maxTouchPoints > 0 && navigator.userActivation?.hasBeenActive === false,
@@ -67,6 +70,13 @@ export function DirectPlayer({ startFresh }: Readonly<{ startFresh: boolean }>) 
     }
   }, [manual])
 
+  async function checkAgain() {
+    if (state !== 'idle') return
+    await revalidate()
+    // A manual scan can update the loader's BIOS list after the last settings edit.
+    setCachedPreference((current) => current === cachedPreference ? undefined : current)
+  }
+
   if (exiting || navigation.state !== 'idle') return <PlayerScreen name={name} romId={rom.id} />
 
   const error = issue ? <GameReadiness issue={issue} rom={rom} /> : failure && message
@@ -77,7 +87,12 @@ export function DirectPlayer({ startFresh }: Readonly<{ startFresh: boolean }>) 
       <title>{`${name} - ${metadata.title}`}</title>
       {error || settingsOpen ? (
         <>
-          <PlayerScreen {...screen} error={error} retry={failure ? () => setFailure(undefined) : revalidate} />
+          <PlayerScreen
+            {...screen}
+            checkAgain={Boolean(issue)}
+            error={error}
+            retry={issue ? checkAgain : failure ? () => setFailure(undefined) : undefined}
+          />
           {settingsOpen ? <SettingsDialog esde onOpenChange={setSettingsOpen} open /> : null}
         </>
       ) : (

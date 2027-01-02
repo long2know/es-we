@@ -6,6 +6,7 @@ import { file, json, mediaFile, mounted } from './esde/artifacts.ts'
 import { screenshot, sourceCover } from './esde/fixture.ts'
 import { installPad, nintendoPad, pressPad } from './esde/gamepad.ts'
 import { systems } from './esde/systems.ts'
+import { exitWithoutSaving } from './exit.ts'
 import { backdrop } from './nes.ts'
 
 const fixture = process.env.ESWE_ESDE_SYSTEMS
@@ -68,7 +69,7 @@ async function watchLaunchesOffline(page: Page, baseURL: string) {
     if (
       path.includes('/api/v1/files/mounted/roms/') ||
       (url.origin !== origin && ['fetch', 'xhr'].includes(request.resourceType())) ||
-      (path.endsWith(launchRecords) && request.method() === 'POST')
+      (request.method() === 'POST' && (path.endsWith(launchRecords) || path.endsWith(`/${mounted}`)))
     ) attempts.push(path)
   })
   return attempts
@@ -102,9 +103,15 @@ test('add selected indexed systems without losing existing choices or leaving Ho
   await page.getByTestId('esde-toggle').click()
   await expect(page.locator('[data-testid=esde-system][data-platform=segacd]')).toBeVisible()
   await expect(page.getByTestId('esde-system')).toHaveCount(expected.length)
+  const addMore = page.getByTestId('esde-add-systems')
+  for (const size of [{ width: 320, height: 568 }, { width: 568, height: 320 }, page.viewportSize()!]) {
+    await page.setViewportSize(size)
+    await expect(addMore).toBeInViewport({ ratio: 1 })
+    await expect(addMore).toHaveText(`Add systems (${systems.length - 1})`, { useInnerText: true })
+  }
   await pressPad(page, 9)
   await pressPad(page, 14)
-  await expect(page.getByTestId('esde-add-systems')).toBeFocused()
+  await expect(addMore).toBeFocused()
   await pressPad(page, nintendoPad.confirm)
   await expect(dialog.getByTestId('indexed-system-segacd')).not.toBeAttached()
   await expect(dialog.getByTestId('indexed-select-all')).toBeFocused()
@@ -123,10 +130,6 @@ test('add selected indexed systems without losing existing choices or leaving Ho
   expect(attempts, 'Choosing a system must not play its first game').toEqual([])
 
   await test.step('The first user can inspect scan settings and back out through Details without starting a scan', async () => {
-    const scans: string[] = []
-    page.on('request', request => {
-      if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith(`/${mounted}`)) scans.push(request.url())
-    })
     await page.getByRole('link', { name: 'Sega CD', exact: true }).click()
     const rows = page.getByTestId('esde-game')
     const selected = rows.filter({ hasText: 'Signal Garden' })
@@ -151,8 +154,7 @@ test('add selected indexed systems without losing existing choices or leaving Ho
     await expect(details).not.toBeAttached()
     await expect(selected).toBeFocused()
     await expect(selected).toHaveAttribute('aria-current', 'true')
-    expect(scans).toEqual([])
-    expect(attempts).toEqual([])
+    expect(attempts, 'Viewing scan settings must not scan or start a game').toEqual([])
   })
 })
 
@@ -224,7 +226,11 @@ test('opt in to detected systems, inspect alias artwork and return from a missin
   await expect(player).toHaveAttribute('data-status', 'error')
   await expect(player).toContainText('bios_CD_J.bin')
   await expect(player).not.toContainText(/bios_CD_[EU]\.bin/u)
-  await expect(player.getByTestId('esde-player-retry')).toBeFocused()
+  const checkAgain = player.getByTestId('esde-player-retry')
+  await expect(checkAgain).toBeFocused()
+  await expect(checkAgain).toHaveAccessibleName('Check again')
+  await expect(checkAgain).toHaveAccessibleDescription(/does not rescan folders/u)
+  await expect(player.getByTestId('esde-player-check-help')).toBeVisible()
   await Promise.all([
     page.waitForResponse(response => new URL(response.url()).searchParams.get('rom_id') === disc.id),
     pressPad(page, nintendoPad.confirm),
@@ -252,7 +258,7 @@ test('opt in to detected systems, inspect alias artwork and return from a missin
   await main.getByRole('link').filter({ hasText: 'Beacon' }).click()
   await expect(main.getByRole('alert').filter({ hasText: 'syscard3.pce' }).first()).toBeVisible()
   await expect(page.locator('.launch-button, canvas#canvas')).not.toBeAttached()
-  expect(attempts, 'Missing firmware must block the ROM, core and launch record').toEqual([])
+  expect(attempts, 'Checking missing firmware must not scan, fetch a ROM or core, or record a play').toEqual([])
   expect(await json(await page.request.get(launchRecords))).toMatchObject({ roms: [] })
 })
 
@@ -343,6 +349,29 @@ test('platform Find accepts controller typing and remembers the displayed title 
   await expect(page).toHaveURL(shelf)
   await expect(current).toContainText('Signal Garden')
   await expect(current).toBeFocused()
+
+  await test.step('Classic retains the title filter and can recover from a letter with no games', async () => {
+    await page.getByTestId('esde-toggle').click()
+    const initial = page.getByTestId('classic-initial')
+    const sort = page.getByTestId('classic-sort')
+    await expect(initial).toHaveValue('S')
+    await expect(sort).toHaveValue('title')
+    const cards = page.locator('main .game-entry')
+    await expect(cards).toHaveCount(1)
+    await expect(cards).toContainText('Signal Garden')
+    await initial.selectOption('Z')
+    await expect(page.getByText('No games match this filter.')).toBeVisible()
+    await expect(initial).toHaveValue('Z')
+    await expect(sort).toHaveValue('title')
+    await page.getByTestId('classic-direction').click()
+    await expect(page).toHaveURL(url => url.searchParams.get('direction') === 'desc')
+    await page.getByTestId('classic-clear-initial').click()
+    await expect(initial).toHaveValue('')
+    await expect(cards).toContainText(['Signal Garden', 'Anchor'])
+    expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ sort: 'title', direction: 'desc' })
+    await page.getByTestId('esde-toggle').click()
+    await expect(page.getByTestId('esde-game')).toContainText(['Signal Garden', 'Anchor'])
+  })
   expect(attempts).toEqual([])
 })
 
@@ -422,7 +451,7 @@ test('Geargrafx runs an original mounted SuperGrafx program in ES-DE and Classic
       roms: [{ id: game.id, core: 'geargrafx', count }],
     })
     await page.keyboard.press('Escape')
-    await page.locator('.game-overlay').getByRole('button', { name: 'Exit', exact: true }).click()
+    await exitWithoutSaving(page)
     await expect(canvas).not.toBeAttached()
   }
 
@@ -520,9 +549,16 @@ test('Classic discards a rejected DS launch and retries with fresh content witho
   const controls = page.getByRole('toolbar').filter({ hasText: 'Tap or click the lower screen to use the stylus.' })
   await expect(controls).toBeVisible()
   await expect(controls.locator('kbd')).toHaveCount(0)
+  await controls.getByTitle('Exit', { exact: true }).click()
+  const confirmation = page.getByRole('alertdialog', { name: 'Exit game?' })
+  await confirmation.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirmation).not.toBeAttached()
+  await expectScreens(canvas, 'red', 'green')
+  await page.mouse.move(95, 60)
   await controls.getByTitle('Pause').click()
-  await page.locator('.game-overlay').getByRole('button', { name: 'Exit', exact: true }).click()
+  await exitWithoutSaving(page)
   await expect(canvas).not.toBeAttached()
+  expect(await json(await page.request.get(`api/v1/roms/${game.id}/states?type=manual`))).toEqual([])
   expect(errors).toEqual([])
 })
 
@@ -540,7 +576,7 @@ test('VICE shows only the keyboard shortcuts the player bound', async ({ baseURL
   const overlay = page.locator('.game-overlay')
   await expect(overlay.locator('kbd')).toHaveText(['V', 'Escape'])
   await expect(overlay).toContainText('Fire / type')
-  await overlay.getByRole('button', { name: 'Exit', exact: true }).click()
+  await exitWithoutSaving(page)
   await expect(page.locator('canvas#canvas')).not.toBeAttached()
 })
 
@@ -590,7 +626,7 @@ test.describe('EmulatorJS on a phone', () => {
       roms: [{ id: game.id, core: 'desmume2015', count: 1 }],
     })
     await page.getByTestId('touch-pause').tap()
-    await page.locator('.game-overlay').getByRole('button', { name: 'Exit', exact: true }).tap()
+    await exitWithoutSaving(page, 'tap')
     await expect(page).toHaveURL(shelf)
     await expect(canvas).not.toBeAttached()
     await expect(row).toBeFocused()

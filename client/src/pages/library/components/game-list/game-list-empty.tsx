@@ -13,7 +13,7 @@ import { HomeLinkButton } from './home-link-button.tsx'
 
 export function GameListEmpty() {
   const { t } = useTranslation()
-  const { gameFilter } = useLoaderData<{ gameFilter?: string }>()
+  const { gameFilter, gameInitial } = useLoaderData<{ gameFilter?: string; gameInitial?: string }>()
   const { pathname, search } = useLocation()
   const platform = usePlatform()
   const uploadPlatforms = useUploadPlatforms()
@@ -28,7 +28,7 @@ export function GameListEmpty() {
     return null
   }
 
-  if (gameFilter) {
+  if (gameFilter || gameInitial) {
     return (
       <output className='flex flex-col items-center justify-center gap-2 py-16 text-sm text-(--gray-11) lg:text-xl'>
         <span aria-hidden className='icon-[mdi--package-variant] size-16 text-(--gray-8)' />

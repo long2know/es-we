@@ -10,14 +10,19 @@ internal static partial class Api
         cores.Length > 1 && (rom.MountedSource is null ||
             string.IsNullOrEmpty(PreferenceText(JsonNode.Parse(rom.MountedSource)?["unsupportedReason"])));
 
+    private static string PlatformCore(HttpContext c, string platform, string[] cores)
+    {
+        var settings = RequestPreference(c)["emulator"]!["platform"] as JsonObject;
+        var configured = PreferenceText((settings?[platform] as JsonObject)?["core"]);
+        return configured is not null && cores.Contains(configured) ? configured : cores[0];
+    }
+
     private static (string Core, JsonObject? GameCorePreference) RomCore(HttpContext c, RomRow rom)
     {
         var cores = Cores(rom.Platform);
         if (cores.Length == 0)
             throw new ApiError(422, "Emulator choice is not available for this game");
-        var settings = RequestPreference(c)["emulator"]!["platform"] as JsonObject;
-        var configured = PreferenceText((settings?[rom.Platform] as JsonObject)?["core"]);
-        var platformCore = configured is not null && cores.Contains(configured) ? configured : cores[0];
+        var platformCore = PlatformCore(c, rom.Platform, cores);
         if (!SupportsCorePreference(rom, cores))
             return (platformCore, null);
 

@@ -48,6 +48,7 @@ export function GameOverlayButton({
       data-sn-left={dataSnLeft}
       data-sn-right={dataSnRight}
       disabled={disabled}
+      disabledFocusable={disabled && isLoading}
       onClick={handleClick}
       radius='full'
       size='4'

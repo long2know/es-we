@@ -1,14 +1,16 @@
 import { Spinner } from '@fluentui/react-components'
-import { type ReactNode, useEffectEvent, useLayoutEffect, useRef } from 'react'
+import { type ReactNode, useEffectEvent, useId, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useRouteError } from 'react-router'
 import { Button } from '#@/ui/index.ts'
 import { useSettingsDialogOpen } from '../atoms.ts'
 import { getKeyNameFromCode } from '../utils/keyboard.ts'
-import { isDirection, useEsdeGamepad } from './use-esde-gamepad.ts'
+import { type BrowseAction, isDirection, useEsdeGamepad } from './use-esde-gamepad.ts'
 
 interface PlayerScreenProps {
   back?: () => void
   cancelKey?: string
+  checkAgain?: boolean
   confirmKey?: string
   error?: ReactNode
   gesture?: { label: string; play: () => void }
@@ -17,11 +19,19 @@ interface PlayerScreenProps {
   romId: string
 }
 
+// The route error screen still needs Back and Retry when its loader returned no input preferences.
+function PlayerGamepad({ onAction }: Readonly<{ onAction: (action: BrowseAction) => void }>) {
+  useEsdeGamepad(true, onAction)
+  return null
+}
+
 export function PlayerScreen({
-  back, cancelKey, confirmKey, error, gesture, name, retry, romId,
+  back, cancelKey, checkAgain, confirmKey, error, gesture, name, retry, romId,
 }: Readonly<PlayerScreenProps>) {
   const { t } = useTranslation()
+  const routeError = useRouteError()
   const [settings] = useSettingsDialogOpen()
+  const checkHelp = useId()
   const panel = useRef<HTMLElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
   const actionButton = useRef<HTMLButtonElement>(null)
@@ -58,7 +68,7 @@ export function PlayerScreen({
     return () => controller.abort()
   }, [])
 
-  useEsdeGamepad(Boolean(back) && !settings, (action) => {
+  function handleGamepad(action: BrowseAction) {
     if (action === 'back') {
       back?.()
     } else if (action === 'confirm') {
@@ -69,7 +79,7 @@ export function PlayerScreen({
       const step = action === 'left' || action === 'up' ? -1 : 1
       buttons.at(current < 0 ? 0 : (current + step) % buttons.length)?.focus()
     }
-  })
+  }
 
   return (
     <main
@@ -79,18 +89,34 @@ export function PlayerScreen({
       data-testid='esde-player'
       ref={panel}
     >
+      {back && !settings && !routeError ? <PlayerGamepad onAction={handleGamepad} /> : null}
       {name ? <h1 className='max-w-full text-2xl font-semibold wrap-anywhere'>{name}</h1> : null}
-      {error ? <div className='max-w-xl' role='alert'>{error}</div> : null}
+      {error ? (
+        <div className='max-w-xl' role='alert'>
+          {error}
+          {checkAgain ? (
+            <p className='mt-3 text-sm' data-testid='esde-player-check-help' id={checkHelp}>
+              {t('esde.browse.checkAgainHelp')}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {status === 'loading' ? <Spinner appearance='inverted' aria-label={t('common.emulator')} /> : null}
-      <div className='flex gap-4'>
+      <div className='flex max-w-full flex-wrap justify-center gap-4'>
         {back ? (
           <Button data-testid='esde-player-back' onClick={back} ref={backButton} size='4'>
             {t('common.back')}
           </Button>
         ) : null}
         {retry ? (
-          <Button data-testid='esde-player-retry' onClick={retry} ref={actionButton} size='4'>
-            {t('common.retry')}
+          <Button
+            aria-describedby={checkAgain ? checkHelp : undefined}
+            data-testid='esde-player-retry'
+            onClick={retry}
+            ref={actionButton}
+            size='4'
+          >
+            {t(checkAgain ? 'esde.browse.checkAgain' : 'common.retry')}
           </Button>
         ) : null}
         {gesture ? (

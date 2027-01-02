@@ -142,12 +142,13 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
           {roms.map((rom, i) => {
             const active = i === index
             const name = rom.gameName || getRomGoodcodes(rom).rom || rom.fileName
-            const summary = readiness[i]
+            const { action, canResume, summary } = readiness[i]
+            const description = summary || (canResume ? action : undefined)
             return (
               <div className='esde-row' key={rom.id}>
                 <Link
                   aria-current={active}
-                  aria-description={summary}
+                  aria-description={description}
                   className='esde-choice esde-game'
                   data-rom-id={rom.id}
                   data-testid='esde-game'
@@ -163,7 +164,7 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
                     }
                   }}
                   tabIndex={active ? 0 : -1}
-                  title={summary ? `${name} · ${summary}` : name}
+                  title={description ? `${name} · ${description}` : name}
                   to={getRomUrl(rom)}
                 >
                   {view === 'grid' ? (
@@ -177,6 +178,8 @@ export function EsdeGameList({ view }: Readonly<{ view: GameView }>) {
                     <span aria-hidden className='inline-flex shrink-0' data-testid='esde-game-readiness' title={summary}>
                       <Warning20Regular />
                     </span>
+                  ) : canResume ? (
+                    <span aria-hidden className='esde-game-resume' data-testid='esde-game-resume'>{action}</span>
                   ) : null}
                 </Link>
                 <button

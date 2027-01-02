@@ -16,7 +16,7 @@ import { UploadButton } from './components/upload-button.tsx'
 
 export default function PlatformPage() {
   const { t } = useTranslation()
-  const { favorite, gameFilter, pagination, platform, roms } = useLoaderData<typeof loader>()
+  const { favorite, gameFilter, gameInitial, gameSort, pagination, platform, roms } = useLoaderData<typeof loader>()
   const gameLabel = t('common.game', { count: pagination.total })
   const isDemo = useIsDemo()
   const { view } = useBrowseMode()
@@ -29,7 +29,7 @@ export default function PlatformPage() {
     return <BrowsePage view={view} />
   }
 
-  if (!gameFilter && pagination.current > 1 && roms.length === 0) {
+  if (!gameFilter && !gameInitial && gameSort !== 'title' && pagination.current > 1 && roms.length === 0) {
     return <>{t('error.notFoundCode')}</>
   }
 
@@ -38,7 +38,7 @@ export default function PlatformPage() {
       <PlatformBackground />
 
       <div className='relative'>
-        <GameListMain filter={isDemo ? undefined : <PlatformGameFilter key={platform} gameFilter={gameFilter} />}>
+        <GameListMain filter={isDemo ? undefined : <PlatformGameFilter key={platform} />}>
           <div className={clsx('flex w-full justify-between', { 'flex-col': platformMap[platform].info })}>
             <DeviceInfo platform={platform} />
 

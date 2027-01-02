@@ -78,6 +78,10 @@
   margin-left: auto;
 }
 
+.esde-header:has(.esde-add-systems) .esde-heading {
+  min-width: max-content;
+}
+
 .esde-browse .fui-Button {
   color: var(--esde-text);
   background: var(--esde-panel);
@@ -418,6 +422,13 @@
   white-space: nowrap;
 }
 
+.esde-game-resume {
+  flex: none;
+  font-size: max(0.75rem, 0.75em);
+  font-weight: 650;
+  color: var(--esde-accent);
+}
+
 .esde-number {
   min-width: 3ch;
   text-align: right;
@@ -620,11 +631,22 @@
 }
 
 .esde-stage[data-view='grid'] .esde-game {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 0.45em;
   font-size: 1em;
   padding: 0.7em;
+}
+
+.esde-stage[data-view='grid'] .esde-game-resume {
+  position: absolute;
+  inset-block-start: 1.1em;
+  inset-inline-end: 1.1em;
+  padding: 0.15em 0.55em;
+  border-radius: 0.45em;
+  color: #fff;
+  background: #020915db;
 }
 
 .esde-cover {
@@ -669,7 +691,7 @@
     padding: 0.15em 0.35em;
   }
 
-  .esde-actions > .fui-Button:not(.esde-find) .fui-Button__icon + span {
+  .esde-actions > .fui-Button:not(.esde-find, .esde-add-systems) .fui-Button__icon + span {
     display: none;
   }
 }
@@ -784,6 +806,30 @@
   }
 }
 
+@media (max-width: 800px) {
+  .esde-header:has(.esde-add-systems) .esde-heading {
+    gap: 0.35rem;
+  }
+
+  .esde-header:has(.esde-add-systems) .esde-heading img {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .esde-actions > .esde-add-systems {
+    max-width: 7rem;
+    padding: 0.125rem 0.25rem;
+    font-size: 0.875rem;
+    line-height: 1.15;
+    white-space: normal;
+    text-wrap: balance;
+  }
+
+  .esde-actions > .esde-add-systems .fui-Button__icon {
+    display: none;
+  }
+}
+
 @media (max-width: 720px) and (orientation: portrait) {
   .esde-stage:is([data-view='detailed'], [data-view='video']) {
     grid-template: minmax(0, 56fr) minmax(0, 44fr) / minmax(0, 1fr);
@@ -811,6 +857,34 @@
   .esde-actions {
     width: 100%;
     justify-content: space-between;
+  }
+
+  /* Share the title row with three touch targets without changing the toolbar's focus order. */
+  .esde-header:has(.esde-add-systems) {
+    --heading-slot: calc(100% - 3 * (var(--hit-area) + 0.5rem));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .esde-header:has(.esde-add-systems) .esde-heading {
+    grid-area: 1 / 1;
+    align-self: start;
+    width: var(--heading-slot);
+    min-height: var(--hit-area);
+  }
+
+  .esde-actions:has(.esde-add-systems) {
+    grid-area: 1 / 1;
+  }
+
+  .esde-actions:has(.esde-add-systems)::before {
+    content: '';
+    flex: 1 0 var(--heading-slot);
+  }
+
+  .esde-actions > .esde-add-systems {
+    flex: 1;
+    max-width: none;
   }
 
   .esde-browse :is(.esde-find, .esde-media) kbd, .esde-exit .esde-mode-label {

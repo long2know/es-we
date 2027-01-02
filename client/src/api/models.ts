@@ -91,6 +91,7 @@ export interface RomDetails extends LibraryEntry {
 }
 
 export interface Rom extends RomDetails {
+  canResume?: boolean
   isFavorite: boolean
 }
 
@@ -133,6 +134,7 @@ type RomSummary = Pick<
 >
 
 export interface LaunchRecord extends RomSummary {
+  canResume?: boolean
   core: string
   count: number
   lastLaunched: string | null

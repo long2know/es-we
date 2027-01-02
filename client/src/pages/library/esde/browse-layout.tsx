@@ -62,7 +62,7 @@ export function BrowseLayout({
   const [keyboardUsed, setKeyboardUsed] = useState(false)
   const [settingsOpen, setSettingsOpen] = useSettingsDialogOpen()
   const [viewer, setViewer] = useState<{ id: string; start: number }>()
-  const { blocked, summary } = useGameReadiness(rom)
+  const { action, blocked, summary } = useGameReadiness(rom)
   const media = rom ? getLocalMedia(rom) : []
   const mediaKey = !Object.values(keyboard).includes('g') && media.length > 0
   const carousel = view === 'system'
@@ -221,7 +221,7 @@ export function BrowseLayout({
               </Button>
             </div>
             <div className='esde-hints'>
-              <span>{hint('confirm')} {t(blocked ? 'esde.browse.unavailable' : rom ? 'esde.browse.play' : 'common.confirm')}</span>
+              <span>{hint('confirm')} {action}</span>
               <span>{hint('back')} {t('common.back')}</span>
               <span>{hint('menu')} {t('common.menu')}</span>
               {rom ? <span>{hint('details')} {t('esde.browse.details')}</span> : null}

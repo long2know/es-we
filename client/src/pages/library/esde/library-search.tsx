@@ -87,7 +87,7 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
   const readiness = useGameReadinessSummaries(rows)
   const currentIndex = Math.max(0, rows.findIndex((rom) => rom.id === selected))
   const current = rows[currentIndex]
-  const currentIssue = readiness[currentIndex]
+  const currentStatus = readiness[currentIndex]
   const prompt = request.platform
     ? t('esde.search.system', { system: t(platformMap[request.platform].displayNameI18nKey) })
     : t('esde.search.allSystems')
@@ -345,11 +345,11 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
             ) : rows.map((rom, index) => {
               const title = gameTitle(rom)
               const platform = t(platformMap[rom.platform].displayNameI18nKey)
-              const issue = readiness[index]
+              const { action, canResume, summary } = readiness[index]
               return (
                 <button
                   aria-current={rom === current}
-                  aria-label={`${title} · ${platform} · ${issue ?? t('esde.browse.play')}`}
+                  aria-label={`${title} · ${platform} · ${summary || action}`}
                   className='esde-search-result'
                   data-platform={rom.platform}
                   data-rom-id={rom.id}
@@ -364,14 +364,16 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
                   <span className='grid min-w-0 gap-0.5'>
                     <strong className='truncate'>{title}</strong>
                     <span className='truncate text-sm'>{platform}</span>
-                    {issue ? (
-                      <span className='esde-search-warning truncate text-sm' data-testid='esde-search-readiness' title={issue}>
-                        {issue}
+                    {summary ? (
+                      <span className='esde-search-warning truncate text-sm' data-testid='esde-search-readiness' title={summary}>
+                        {summary}
                       </span>
                     ) : null}
                   </span>
                   {rom.isFavorite ? <Heart20Filled aria-label={t('nav.favorites')} role='img' /> : null}
-                  {issue ? <Warning20Regular aria-hidden className='esde-search-warning' /> : <Play20Filled aria-hidden />}
+                  {summary ? <Warning20Regular aria-hidden className='esde-search-warning' /> : canResume ? (
+                    <strong aria-hidden className='esde-search-resume' data-testid='esde-search-resume'>{action}</strong>
+                  ) : <Play20Filled aria-hidden />}
                 </button>
               )
             })}
@@ -403,12 +405,12 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
               </Button>
             </nav>
           ) : null}
-          {currentIssue ? (
-            <span className='esde-search-play esde-search-warning' data-testid='esde-search-footer-readiness' title={currentIssue}>
+          {currentStatus?.blocked ? (
+            <span className='esde-search-play esde-search-warning' data-testid='esde-search-footer-readiness' title={currentStatus.summary}>
               <Warning20Regular aria-hidden />
-              <span className='truncate'>{currentIssue}</span>
+              <span className='truncate'>{currentStatus.summary}</span>
             </span>
-          ) : current ? <span className='esde-search-play'>{hint('confirm')} {t('esde.browse.play')}</span> : null}
+          ) : currentStatus ? <span className='esde-search-play'>{hint('confirm')} {currentStatus.action}</span> : null}
           <Button data-testid='esde-search-back' onClick={back} variant='outline'>{t('common.back')}</Button>
         </div>
       </Dialog.Content>

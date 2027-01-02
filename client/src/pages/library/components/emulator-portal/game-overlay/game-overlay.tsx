@@ -16,7 +16,8 @@ export function GameOverlay() {
   const handleKeydown = useEffectEvent(async (event: KeyboardEvent) => {
     if (getKeyNameFromCode(event.code) === keyboardMapping.$pause) {
       event.preventDefault()
-      await toggle()
+      event.stopPropagation()
+      if (!event.repeat) await toggle()
     }
   })
 

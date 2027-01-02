@@ -8,7 +8,7 @@ import { useGameListActions } from './use-game-list-actions.ts'
 
 export function GameList() {
   const gridTemplateColumns = useGameGridColumns()
-  const { deletableRomIds, roms, shouldHideActions } = useGameListActions()
+  const { deletableRomIds, isPlatformPage, roms, shouldHideActions } = useGameListActions()
   const [selectedIds, setSelectedGames] = useSelectedGames()
   const selectedGames = selectedIds.filter((id) => deletableRomIds.has(id))
   const selecting = selectedGames.length > 0
@@ -24,7 +24,7 @@ export function GameList() {
 
   return (
     <div className='flex flex-col border border-transparent border-t-(--gray-6) pt-4'>
-      {shouldHideActions ? null : (
+      {shouldHideActions || (isPlatformPage && !selecting) ? null : (
         <GameListActions
           deletableRomIds={deletableRomIds}
           key={String(selecting)}

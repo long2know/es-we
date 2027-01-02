@@ -138,7 +138,11 @@ internal static partial class Api
             rom["isFavorite"] = rom["isFavorite"]!.GetValue<long>() != 0;
             roms.Add(rom);
         }
-        return new JsonObject { ["pagination"] = RomPagination(page, pageSize, total), ["roms"] = roms };
+        return new JsonObject
+        {
+            ["pagination"] = RomPagination(page, pageSize, total),
+            ["roms"] = WithResumeHints(c, db, roms)
+        };
     }
 
     private static string ActivityGameName(HttpContext c) => !Options(c).EnableSharedRomLibrary

@@ -105,6 +105,7 @@ export function IndexedSystems({ disabled, onAdded, surface }: Readonly<IndexedS
       <Dialog.Trigger>
         <Button
           aria-label={label}
+          className={surface === 'esde' ? 'esde-add-systems' : undefined}
           data-sn-enabled={surface === 'home' || undefined}
           data-testid={`${surface}-add-systems`}
           disabled={unavailable}
