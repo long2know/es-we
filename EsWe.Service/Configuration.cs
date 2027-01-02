@@ -40,6 +40,7 @@ public sealed class EsWeOptions
     public string AuthentikAdminUid { get; set; } = "";
     public string AuthentikLogoutUrl { get; set; } = "";
     public string AuthentikProxySecret { get; set; } = "";
+    public bool AuthentikRequireProxySecret { get; set; } = true;
     public string AuthentikRequiredGroup { get; set; } = "";
     public string LocalProxySecret { get; set; } = "";
     public string OidcClientId { get; set; } = "";
