@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
 import { NavigationType, useLocation, useNavigationType } from 'react-router'
+import type { PlatformName } from '#@/constants/platform.ts'
 import { useIsDemo } from '../hooks/use-demo.ts'
 import type { GameView } from './browse-state.ts'
 
@@ -17,6 +18,7 @@ interface GamePosition extends LaunchOrigin {
 
 export interface SearchPosition extends LaunchOrigin {
   page: number
+  platform?: PlatformName
   query: string
   recentIds?: string[]
   title: string

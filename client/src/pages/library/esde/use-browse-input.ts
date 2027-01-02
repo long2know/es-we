@@ -41,15 +41,20 @@ function showChoice(element: HTMLElement | null | undefined, carousel: boolean) 
   }
 }
 
-export interface GameInput {
-  activate: (romId: string) => void
+export interface GameFilters {
   favorite: boolean
   filter: string
+  initial: string
+  sort: string
+}
+
+export interface GameInput extends GameFilters {
+  activate: (romId: string) => void
   goToPage: (page: number, fromEnd?: boolean) => void
   inspect: (romId: string) => void
   inspecting: boolean
   restore?: { left: number; top: number }
-  search: (filter?: string, favorite?: boolean) => void
+  search: (filters?: GameFilters) => void
 }
 
 export function useBrowseInput(
@@ -125,7 +130,7 @@ export function useBrowseInput(
       void navigate(location, { preventScrollReset: true, replace: true, state: location.state })
     } else if (carousel) {
       switchTo('classic')
-    } else if (!selection && game && (game.filter || game.favorite)) {
+    } else if (!selection && game && (game.filter || game.favorite || game.initial)) {
       game.search()
     } else {
       void navigate(routes.libraryHome)

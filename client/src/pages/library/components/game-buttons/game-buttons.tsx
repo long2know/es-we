@@ -1,4 +1,4 @@
-import { Button, Callout, HoverCard } from '#@/ui/index.ts'
+import { Button, HoverCard } from '#@/ui/index.ts'
 import { clsx } from 'clsx'
 import { attemptAsync } from 'es-toolkit'
 import { type MouseEvent, useState } from 'react'
@@ -17,40 +17,25 @@ import { LaunchButton } from '../../platform/rom/components/launch-button.tsx'
 import { EmulatorPortal } from '../emulator-portal/emulator-portal.tsx'
 import { EmulatorSessionProvider } from '../emulator-portal/emulator-session-provider.tsx'
 import { NavigatableLink } from '../navigatable-link.tsx'
-import { BioseMissingMessage } from './biose-missing-message.tsx'
 import { GameCoreSelect } from './game-core-select.tsx'
-import { needsLaunchGesture, useLaunchError, useMissingBioses, useUnsupportedReason } from './launch-checks.ts'
+import { GameReadiness } from './game-readiness.tsx'
+import { needsLaunchGesture, useLaunchError, useLaunchIssue } from './launch-checks.ts'
 
 export function GameButtons({ gameCorePreference }: Readonly<{ gameCorePreference?: GameCorePreference | null }>) {
   const rom = useRom()
   const { t } = useTranslation()
   const [isChangingCore, setIsChangingCore] = useState(false)
-  const unsupportedReason = useUnsupportedReason()
-  const missingBioses = useMissingBioses()
+  const issue = useLaunchIssue(rom)
+  const warning = issue ? <div role='alert'><GameReadiness issue={issue} rom={rom} /></div> : null
 
   const platformName = t(platformMap[rom.platform].displayNameI18nKey)
 
-  if (unsupportedReason) {
-    return (
-      <Callout.Root role='alert'>
-        <Callout.Icon>
-          <span className='icon-[mdi--warning]' />
-        </Callout.Icon>
-        <Callout.Text>{unsupportedReason}</Callout.Text>
-      </Callout.Root>
-    )
-  }
+  if (issue?.kind === 'media') return warning
 
   return (
     <EmulatorSessionProvider>
       <div>
-        {missingBioses.length ? (
-          <div role='alert'>
-            <BioseMissingMessage bioses={missingBioses} />
-          </div>
-        ) : (
-          <GameButtonsContent isChangingCore={isChangingCore} />
-        )}
+        {warning ?? <GameButtonsContent isChangingCore={isChangingCore} />}
         {gameCorePreference ? (
           <div className='mt-3'>
             <GameCoreSelect

@@ -1,5 +1,8 @@
-import { ArrowLeft20Regular, ChevronLeft20Regular, ChevronRight20Regular, Search20Regular, Settings20Regular } from '@fluentui/react-icons'
-import type { ReactNode } from 'react'
+import {
+  ArrowLeft20Regular, ChevronDoubleLeft20Regular, ChevronDoubleRight20Regular, ChevronLeft20Regular,
+  ChevronRight20Regular, ImageMultiple20Regular, Search20Regular, Settings20Regular, Warning16Regular,
+} from '@fluentui/react-icons'
+import { type KeyboardEvent, type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Rom, RomsPagination } from '#@/api/models.ts'
 import { metadata } from '#@/constants/metadata.ts'
@@ -11,15 +14,21 @@ import { SettingsDialog } from '../components/library-layout/layout-menu/setting
 import { MountedScanStatus } from '../components/library-layout/mounted-scan-status.tsx'
 import { PendingMask } from '../components/pending-mask.tsx'
 import { useGamepads } from '../hooks/use-gamepads.ts'
+import { useKeyboardMapping } from '../hooks/use-keyboard-mapping.ts'
+import { getFileUrl } from '../utils/file.ts'
+import { getKeyNameFromCode } from '../utils/keyboard.ts'
 import type { GameView } from './browse-state.ts'
 import { BrowseToggle } from './browse-toggle.tsx'
 import { FindGames } from './find-games.tsx'
 import type { SearchPosition } from './game-launch.ts'
 import { LibrarySearch } from './library-search.tsx'
+import { MediaViewer, OpenMediaContext } from './media-viewer.tsx'
 import { PlayerScreen } from './player-screen.tsx'
+import { getLocalMedia } from './preview-media.tsx'
 import { EsdeTheme, ThemeButton, ThemeLayers } from './theme.tsx'
 import { EsdeTools } from './tools.tsx'
 import { useBrowseInput, type GameInput } from './use-browse-input.ts'
+import { useGameReadiness } from './use-game-readiness.ts'
 import './browse.css'
 
 const keys = {
@@ -38,17 +47,24 @@ interface BrowseLayoutProps {
   platform?: PlatformName
   rom?: Rom
   searchReturn?: SearchPosition
+  systemAction?: ReactNode
   title: string
   total: number
   view: 'system' | GameView
 }
 
 export function BrowseLayout({
-  children, current, game, pagination, platform, rom, searchReturn, title, total, view,
+  children, current, game, pagination, platform, rom, searchReturn, systemAction, title, total, view,
 }: Readonly<BrowseLayoutProps>) {
   const { t } = useTranslation()
   const { gamepad } = useGamepads()
+  const keyboard = useKeyboardMapping()
+  const [keyboardUsed, setKeyboardUsed] = useState(false)
   const [settingsOpen, setSettingsOpen] = useSettingsDialogOpen()
+  const [viewer, setViewer] = useState<{ id: string; start: number }>()
+  const { blocked, summary } = useGameReadiness(rom)
+  const media = rom ? getLocalMedia(rom) : []
+  const mediaKey = !Object.values(keyboard).includes('g') && media.length > 0
   const carousel = view === 'system'
   const { back, buttons, cancelKey, changePage, changeView, confirmButtonStyle, find, move, opening, root, setFind } = useBrowseInput(
     view, carousel ? platform : rom?.id, pagination, game, searchReturn,
@@ -58,6 +74,22 @@ export function BrowseLayout({
     detailed: t('esde.browse.detailed', 'Detailed'),
     grid: t('esde.browse.grid', 'Grid'),
     video: t('esde.browse.video', 'Video'),
+  }
+
+  function openMedia(src?: string) {
+    if (!rom || !media.length || find || opening || settingsOpen || game?.inspecting) return
+    const start = src ? media.findIndex(({ fileId }) => getFileUrl(fileId) === src) : 0
+    setViewer({ id: rom.id, start: Math.max(0, start) })
+  }
+
+  function handleKey(event: KeyboardEvent<HTMLElement>) {
+    if (!(event.target instanceof HTMLElement) || !event.currentTarget.contains(event.target)) return
+    if (!keyboardUsed) setKeyboardUsed(true)
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return
+    if (mediaKey && (getKeyNameFromCode(event.code) ?? event.key.toLowerCase()) === 'g') {
+      event.preventDefault()
+      if (!event.repeat) openMedia()
+    }
   }
 
   function hint(action: keyof typeof keys) {
@@ -76,7 +108,14 @@ export function BrowseLayout({
     <>
       <title>{`${title} - ${metadata.title}`}</title>
       <EsdeTheme rom={rom} system={platform ?? ''} view={view}>
-        <main className='esde-browse' data-view={view} inert={Boolean(opening)} ref={root}>
+        <main
+          className='esde-browse'
+          data-shortcuts={Boolean(gamepad || keyboardUsed) || undefined}
+          data-view={view}
+          inert={Boolean(opening)}
+          onKeyDown={handleKey}
+          ref={root}
+        >
           <header className='esde-header'>
             <div className='esde-heading'>
               {carousel ? (
@@ -86,7 +125,15 @@ export function BrowseLayout({
                   <ArrowLeft20Regular aria-hidden />
                 </Button>
               )}
-              <h1 title={title}>{title}</h1>
+              <div className='esde-heading-copy'>
+                <h1 title={title}>{title}</h1>
+                {rom && summary ? (
+                  <div className='esde-readiness' data-blocked={blocked} data-testid='esde-readiness' role='status' title={summary}>
+                    {blocked ? <Warning16Regular aria-hidden /> : null}
+                    <span>{summary}</span>
+                  </div>
+                ) : null}
+              </div>
             </div>
             <div aria-label={t('common.menu')} className='esde-actions' role='toolbar'>
               <EsdeTools platform={platform} rom={rom} />
@@ -105,18 +152,38 @@ export function BrowseLayout({
                 aria-keyshortcuts='/'
                 aria-label={t('esde.browse.find')}
                 className='esde-find'
-                data-filtered={Boolean(game?.favorite || game?.filter) || undefined}
+                data-filtered={Boolean(game?.favorite || game?.filter || game?.initial) || undefined}
                 data-testid='esde-find'
                 icon={<Search20Regular aria-hidden />}
                 onClick={() => setFind('filter')}
                 variant='soft'
               >
-                {t('esde.browse.find')}
+                <span>{t('esde.browse.find')}</span>
                 {hint('find')}
               </Button>
+              {media.length ? (
+                <Button
+                  aria-haspopup='dialog'
+                  aria-keyshortcuts={mediaKey ? 'G' : undefined}
+                  aria-label={t('game.media.media')}
+                  className='esde-media'
+                  data-testid='esde-media'
+                  icon={<ImageMultiple20Regular aria-hidden />}
+                  onClick={({ currentTarget }) => {
+                    currentTarget.focus({ preventScroll: true })
+                    openMedia()
+                  }}
+                  title={t('esde.browse.viewMedia')}
+                  variant='soft'
+                >
+                  <span>{t('game.media.media')}</span>
+                  {mediaKey && !gamepad ? <kbd>G</kbd> : null}
+                </Button>
+              ) : null}
               <span className='esde-exit'>
                 <BrowseToggle />
               </span>
+              {systemAction}
             </div>
           </header>
 
@@ -127,7 +194,9 @@ export function BrowseLayout({
             data-testid={carousel ? 'esde-carousel' : 'esde-gamelist'}
             data-view={view}
           >
-            {children}
+            <OpenMediaContext value={media.length ? openMedia : undefined}>
+              {children}
+            </OpenMediaContext>
             <ThemeLayers />
           </section>
 
@@ -152,7 +221,7 @@ export function BrowseLayout({
               </Button>
             </div>
             <div className='esde-hints'>
-              <span>{hint('confirm')} {t(rom ? 'esde.browse.play' : 'common.confirm')}</span>
+              <span>{hint('confirm')} {t(blocked ? 'esde.browse.unavailable' : rom ? 'esde.browse.play' : 'common.confirm')}</span>
               <span>{hint('back')} {t('common.back')}</span>
               <span>{hint('menu')} {t('common.menu')}</span>
               {rom ? <span>{hint('details')} {t('esde.browse.details')}</span> : null}
@@ -166,6 +235,7 @@ export function BrowseLayout({
                   variant='ghost'
                 >
                   {hint('previousPage')}
+                  <ChevronDoubleLeft20Regular aria-hidden className='esde-touch-only' />
                 </Button>
                 <Button
                   aria-haspopup='dialog'
@@ -183,6 +253,7 @@ export function BrowseLayout({
                   variant='ghost'
                 >
                   {hint('nextPage')}
+                  <ChevronDoubleRight20Regular aria-hidden className='esde-touch-only' />
                 </Button>
               </nav>
             ) : null}
@@ -202,6 +273,9 @@ export function BrowseLayout({
           </footer>
         </main>
       </EsdeTheme>
+      {viewer && rom && viewer.id === rom.id && media.length ? (
+        <MediaViewer close={() => setViewer(undefined)} items={media} rom={rom} start={viewer.start} />
+      ) : null}
       {find && carousel && !opening ? (
         <LibrarySearch
           close={() => setFind(undefined)}

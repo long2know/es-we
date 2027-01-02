@@ -1,7 +1,9 @@
 import { Button, Callout, Card, Checkbox, CheckboxCards } from '#@/ui/index.ts'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useRevalidator } from 'react-router'
 import { isMountedOnlyPlatform, platforms as allPlatforms } from '#@/constants/platform.ts'
+import { IndexedSystems } from '#@/pages/library/components/indexed-systems.tsx'
 import { useMountedLibrary } from '#@/pages/library/hooks/use-mounted-library.ts'
 import { usePreference } from '#@/pages/library/hooks/use-preference.ts'
 import { MountedScanProgress } from '../../../mounted-scan-progress.tsx'
@@ -13,6 +15,7 @@ const platforms = allPlatforms.filter(({ name }) => name !== 'sega32x' && !isMou
 
 export function PlatformSettings() {
   const { t } = useTranslation()
+  const { revalidate } = useRevalidator()
   const { isLoading: isUpdating, preference, update } = usePreference()
   const { data, enabled, error, isLoading, isValidating, mutate } = useMountedLibrary({ poll: 'metadata' })
   const [hideEmpty, setHideEmpty] = useState(false)
@@ -31,6 +34,7 @@ export function PlatformSettings() {
     setRequestFailed(false)
     try {
       await update({ ui: { platforms: detectedPlatforms } })
+      await revalidate()
     } catch {
       setRequestFailed(true)
     }
@@ -57,9 +61,20 @@ export function PlatformSettings() {
       <Card>
         {enabled ? (
           <div className='mb-4 flex flex-col gap-3'>
-            <p className='text-sm opacity-70'>{t('mountedLibrary.detectedDescription')}</p>
             <div className='flex flex-wrap items-center justify-between gap-3'>
+              <IndexedSystems
+                disabled={isUpdating || isLoading}
+                onAdded={(name) => document.getElementById(`platform-status-${name}`)?.closest('button')?.focus()}
+                surface='settings'
+              />
+              <label className='flex items-center gap-2 text-sm'>
+                <Checkbox checked={hideEmpty} disabled={!data || Boolean(error)} onCheckedChange={handleHideEmpty} />
+                {t('mountedLibrary.hideEmpty')}
+              </label>
+            </div>
+            <div className='flex flex-wrap items-center gap-3'>
               <Button
+                aria-describedby='replace-platforms-description'
                 disabled={
                   !data || Boolean(error) || isLoading || isUpdating || data.running || detectedPlatforms.length === 0
                 }
@@ -72,10 +87,9 @@ export function PlatformSettings() {
                 <span aria-hidden className='icon-[mdi--folder-check]' />
                 {t('mountedLibrary.enableDetected')}
               </Button>
-              <label className='flex items-center gap-2 text-sm'>
-                <Checkbox checked={hideEmpty} disabled={!data || Boolean(error)} onCheckedChange={handleHideEmpty} />
-                {t('mountedLibrary.hideEmpty')}
-              </label>
+              <p className='flex-[1_1_16rem] text-sm opacity-70' id='replace-platforms-description'>
+                {t('mountedLibrary.detectedDescription')}
+              </p>
             </div>
             {!data && !error ? <output>{t('mountedLibrary.loading')}</output> : null}
             {error || requestFailed ? (

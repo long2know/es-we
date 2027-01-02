@@ -40,12 +40,16 @@ internal static class PageTitles
         var platform = rom["platform"]!.GetValue<string>();
         var fileName = rom["fileName"]!.GetValue<string>();
         var name = rom["gameName"]?.GetValue<string>();
+        if (platform == "arcade" && string.IsNullOrEmpty(name))
+            name = rom["rawGameMetadata"]?["libretro"]?["name"]?.GetValue<string>();
+        return Rom(platform, fileName, name);
+    }
+
+    internal static string Rom(string platform, string fileName, string? name)
+    {
         var amiga = platform is "amiga" or "amiga600" or "amiga1200" or "amigacd32" or "cdtv";
         if (amiga && !string.IsNullOrEmpty(name))
             return name;
-        if (platform == "arcade" && string.IsNullOrEmpty(name))
-            name = rom["rawGameMetadata"]?["libretro"]?["name"]?.GetValue<string>();
-
         if (string.IsNullOrEmpty(name))
         {
             var leaf = fileName[(fileName.LastIndexOf('/') + 1)..];

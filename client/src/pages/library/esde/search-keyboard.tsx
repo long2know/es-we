@@ -10,6 +10,13 @@ interface SearchKeyboardProps {
   text: string
 }
 
+const arrows: Record<string, BrowseAction> = {
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+}
+
 export function moveSearchKey(grid: HTMLDivElement, action: BrowseAction) {
   const keys = Array.from(grid.querySelectorAll('button'))
   const index = keys.findIndex((key) => key === document.activeElement)
@@ -39,7 +46,19 @@ export function SearchKeyboard({ change, done, grid, text }: Readonly<SearchKeyb
   }, [grid])
 
   return (
-    <div aria-label={t('common.keyboard')} className='esde-search-keys' data-testid='esde-search-keys' ref={grid} role='group'>
+    <div
+      aria-label={t('common.keyboard')}
+      className='esde-search-keys'
+      data-testid='esde-search-keys'
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing || !arrows[event.key]) return
+        event.preventDefault()
+        event.stopPropagation()
+        moveSearchKey(event.currentTarget, arrows[event.key])
+      }}
+      ref={grid}
+      role='group'
+    >
       {keys.map(({ content, id, label, press }, index) => (
         <button
           aria-label={label}

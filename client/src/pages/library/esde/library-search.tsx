@@ -1,4 +1,4 @@
-import { Spinner } from '@fluentui/react-components'
+import { Select, Spinner } from '@fluentui/react-components'
 import {
   ChevronLeft20Regular,
   ChevronRight20Regular,
@@ -6,21 +6,24 @@ import {
   Heart20Filled,
   Keyboard20Regular,
   Play20Filled,
+  Warning20Regular,
 } from '@fluentui/react-icons'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useNavigation } from 'react-router'
 import type { LaunchRecord, SearchRom } from '#@/api/models.ts'
-import { platformMap } from '#@/constants/platform.ts'
+import { platformMap, platforms } from '#@/constants/platform.ts'
 import { Button, Dialog, TextField } from '#@/ui/index.ts'
 import { getRomGoodcodes } from '#@/utils/client/library.ts'
 import { platformGameFilterMaxLength } from '#@/utils/isomorphic/platform-game-filter.ts'
+import { usePreference } from '../hooks/use-preference.ts'
 import { getRomUrl } from '../utils/rom.ts'
 import { useBrowseKey } from './browse-state.ts'
 import { requestGameLaunch, type SearchPosition } from './game-launch.ts'
 import { moveSearchKey, SearchKeyboard } from './search-keyboard.tsx'
 import { useDialogGamepad } from './use-dialog-gamepad.ts'
 import { isDirection, type BrowseAction } from './use-esde-gamepad.ts'
+import { useGameReadinessSummaries } from './use-game-readiness.ts'
 import { useLibraryResults, type LibraryQuery } from './use-library-results.ts'
 import './library-search.css'
 
@@ -70,19 +73,31 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
   const { key } = useLocation()
   const navigate = useNavigate()
   const navigation = useNavigation()
-  const [request, setRequest] = useState<LibraryQuery>({ page: restore?.page ?? 1, text: restore?.query ?? '' })
-  const [selected, setSelected] = useState(restore?.romId)
+  const { preference } = usePreference()
+  const enabled = preference.ui.platforms
+  const restored = restore?.platform && !enabled.includes(restore.platform) ? undefined : restore
+  const [request, setRequest] = useState<LibraryQuery>({
+    page: restored?.page ?? 1, platform: restored?.platform, text: restore?.query ?? '',
+  })
+  const [selected, setSelected] = useState(restored?.romId)
   const [composing, setComposing] = useState(false)
   const [picking, setPicking] = useState(false)
-  const { failed, loading, pagination, query, rows } = useLibraryResults(request, composing || picking, restore?.recentIds)
-  const current = rows.find((rom) => rom.id === selected) ?? rows[0]
+  const recentIds = restored?.platform === request.platform ? restored?.recentIds : undefined
+  const { failed, loading, pagination, query, rows } = useLibraryResults(request, enabled, composing || picking, recentIds)
+  const readiness = useGameReadinessSummaries(rows)
+  const currentIndex = Math.max(0, rows.findIndex((rom) => rom.id === selected))
+  const current = rows[currentIndex]
+  const currentIssue = readiness[currentIndex]
+  const prompt = request.platform
+    ? t('esde.search.system', { system: t(platformMap[request.platform].displayNameI18nKey) })
+    : t('esde.search.allSystems')
   const input = useRef<HTMLInputElement>(null)
   const clear = useRef<HTMLButtonElement>(null)
   const keyboard = useRef<HTMLButtonElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const retry = useRef<HTMLButtonElement>(null)
-  const pendingFocus = useRef<FocusTarget | undefined>(restore)
+  const pendingFocus = useRef<FocusTarget | undefined>(restored)
   const activating = useRef(false)
 
   useEffect(() => {
@@ -101,17 +116,18 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
     } else input.current?.focus()
   }, [failed, loading, request])
 
-  function change(text: string) {
+  function change(text: string, system: string = request.platform ?? '') {
     pendingFocus.current = undefined
     setSelected(undefined)
-    setRequest({ page: 1, text: text.slice(0, platformGameFilterMaxLength), typing: true })
+    const platform = enabled.find((name) => name === system)
+    setRequest({ page: 1, platform, text: text.slice(0, platformGameFilterMaxLength), typing: true })
   }
 
   function loadPage(page: number, target: FocusTarget = 'first') {
     pendingFocus.current = target
     setSelected(undefined)
     list.current?.focus({ preventScroll: true })
-    setRequest({ page, text: request.text })
+    setRequest({ page, platform: request.platform, text: request.text })
   }
 
   function toggleKeyboard() {
@@ -135,6 +151,7 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
       account,
       from: key,
       page: request.page,
+      platform: request.platform,
       query: request.text,
       recentIds: query ? undefined : rows.map((row) => row.id),
       romId: rom.id,
@@ -193,6 +210,10 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
 
   const dialogId = useDialogGamepad(true, back, (action) => {
     if (composing) return true
+    if (document.activeElement instanceof HTMLSelectElement && (action === 'up' || action === 'confirm')) {
+      input.current?.focus()
+      return true
+    }
     if (action === 'find' || (action === 'confirm' && document.activeElement === input.current)) {
       toggleKeyboard()
       return true
@@ -205,7 +226,7 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
       if (event.key === 'Escape') event.preventDefault()
       return
     }
-    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLSelectElement) return
     const editing = event.target === input.current
     if (event.repeat && (event.key === 'Enter' || event.key === 'Escape' || (!editing && event.key === ' '))) {
       event.preventDefault()
@@ -244,7 +265,7 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
         </div>
         <div className='esde-search-controls'>
           <TextField.Root
-            aria-label={t('esde.search.allSystems')}
+            aria-label={prompt}
             autoComplete='off'
             data-testid='esde-search-input'
             enterKeyHint='search'
@@ -257,13 +278,27 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
             }}
             onCompositionStart={() => setComposing(true)}
             onFocus={() => setPicking(false)}
-            placeholder={t('esde.search.allSystems')}
+            placeholder={prompt}
             ref={input}
             size='3'
             spellCheck={false}
             type='search'
             value={request.text}
           />
+          <Select
+            aria-label={t('common.system')}
+            className='esde-search-system'
+            data-testid='esde-search-system'
+            onChange={(_, { value }) => change(request.text, value)}
+            onFocus={() => setPicking(false)}
+            size='large'
+            value={request.platform ?? ''}
+          >
+            <option value=''>{t('esde.tools.allSystems')}</option>
+            {platforms.filter(({ name }) => enabled.includes(name)).map(({ name, displayNameI18nKey }) => (
+              <option key={name} value={name}>{t(displayNameI18nKey)}</option>
+            ))}
+          </Select>
           <Button
             aria-label={t('esde.search.clear')}
             data-testid='esde-search-clear'
@@ -307,13 +342,14 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
               </div>
             ) : rows.length === 0 ? (
               <p data-testid='esde-search-empty' role='status'>{t(query ? 'esde.search.empty' : 'esde.search.noRecent')}</p>
-            ) : rows.map((rom) => {
+            ) : rows.map((rom, index) => {
               const title = gameTitle(rom)
               const platform = t(platformMap[rom.platform].displayNameI18nKey)
+              const issue = readiness[index]
               return (
                 <button
                   aria-current={rom === current}
-                  aria-label={`${title} · ${platform} · ${t('esde.browse.play')}`}
+                  aria-label={`${title} · ${platform} · ${issue ?? t('esde.browse.play')}`}
                   className='esde-search-result'
                   data-platform={rom.platform}
                   data-rom-id={rom.id}
@@ -328,9 +364,14 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
                   <span className='grid min-w-0 gap-0.5'>
                     <strong className='truncate'>{title}</strong>
                     <span className='truncate text-sm'>{platform}</span>
+                    {issue ? (
+                      <span className='esde-search-warning truncate text-sm' data-testid='esde-search-readiness' title={issue}>
+                        {issue}
+                      </span>
+                    ) : null}
                   </span>
                   {rom.isFavorite ? <Heart20Filled aria-label={t('nav.favorites')} role='img' /> : null}
-                  <Play20Filled aria-hidden />
+                  {issue ? <Warning20Regular aria-hidden className='esde-search-warning' /> : <Play20Filled aria-hidden />}
                 </button>
               )
             })}
@@ -362,7 +403,12 @@ export function LibrarySearch({ close, hint, onLaunch, restore }: Readonly<Libra
               </Button>
             </nav>
           ) : null}
-          {current ? <span className='esde-search-play'>{hint('confirm')} {t('esde.browse.play')}</span> : null}
+          {currentIssue ? (
+            <span className='esde-search-play esde-search-warning' data-testid='esde-search-footer-readiness' title={currentIssue}>
+              <Warning20Regular aria-hidden />
+              <span className='truncate'>{currentIssue}</span>
+            </span>
+          ) : current ? <span className='esde-search-play'>{hint('confirm')} {t('esde.browse.play')}</span> : null}
           <Button data-testid='esde-search-back' onClick={back} variant='outline'>{t('common.back')}</Button>
         </div>
       </Dialog.Content>

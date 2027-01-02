@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '#@/ui/index.ts'
 import { useSettingsDialogOpen } from '../atoms.ts'
 import { getKeyNameFromCode } from '../utils/keyboard.ts'
-import { useEsdeGamepad } from './use-esde-gamepad.ts'
+import { isDirection, useEsdeGamepad } from './use-esde-gamepad.ts'
 
 interface PlayerScreenProps {
   back?: () => void
@@ -22,24 +22,21 @@ export function PlayerScreen({
 }: Readonly<PlayerScreenProps>) {
   const { t } = useTranslation()
   const [settings] = useSettingsDialogOpen()
+  const panel = useRef<HTMLElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
   const actionButton = useRef<HTMLButtonElement>(null)
   const status = error ? 'error' : gesture ? 'gesture' : 'loading'
 
   function confirm() {
-    if (document.activeElement === backButton.current) {
-      back?.()
-    } else if (document.activeElement === actionButton.current) {
-      const activate = gesture?.play ?? retry
-      activate?.()
-    }
+    const active = document.activeElement
+    if (active instanceof HTMLButtonElement && panel.current?.contains(active)) active.click()
   }
 
   useLayoutEffect(() => {
-    if (!settings && status !== 'loading') {
+    if (status !== 'loading') {
       (actionButton.current ?? backButton.current)?.focus({ preventScroll: true })
     }
-  }, [settings, status])
+  }, [status])
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || settings || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return
@@ -66,19 +63,21 @@ export function PlayerScreen({
       back?.()
     } else if (action === 'confirm') {
       confirm()
-    } else if (action === 'left' || action === 'up') {
-      backButton.current?.focus()
-    } else if (action === 'right' || action === 'down') {
-      actionButton.current?.focus()
+    } else if (isDirection(action)) {
+      const buttons = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])
+      const current = buttons.findIndex((button) => button === document.activeElement)
+      const step = action === 'left' || action === 'up' ? -1 : 1
+      buttons.at(current < 0 ? 0 : (current + step) % buttons.length)?.focus()
     }
   })
 
   return (
     <main
-      className='fixed inset-0 z-40 flex flex-col items-center justify-center gap-6 overflow-auto bg-slate-950 p-6 text-center text-white'
+      className='fixed inset-0 z-40 flex flex-col items-center justify-center-safe gap-6 overflow-auto bg-slate-950 p-6 text-center text-white'
       data-rom-id={romId}
       data-status={status}
       data-testid='esde-player'
+      ref={panel}
     >
       {name ? <h1 className='max-w-full text-2xl font-semibold wrap-anywhere'>{name}</h1> : null}
       {error ? <div className='max-w-xl' role='alert'>{error}</div> : null}

@@ -295,6 +295,85 @@ public sealed class Pages
         await owner.Page("/library/platform/amiga600", 404);
     }
 
+    [Fact]
+    public async Task TitleFilterAndOrderPrecedePagingWithoutChangingFileOrderOrPrivateFavorites()
+    {
+        await using var site = new TestSite();
+        site.Sql("""
+            WITH RECURSIVE series(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM series WHERE i < 100)
+            INSERT INTO roms (id, file_id, user_id, platform, file_name, game_name, created_at, updated_at, game_release_date)
+            SELECT 'id-'||i, 'file-'||i, 'owner', 'nes', printf('Shelf-%03d.nes', 100-i),
+                   printf('Alpha Signal %03d', i), i, i, CASE WHEN i=50 THEN 500 END FROM series;
+            """);
+        await site.StartAsync();
+        using var owner = site.Client();
+        using var reader = site.Client("shared");
+        using var other = site.Client("other");
+        const string path = "/library/platform/nes";
+        await owner.UploadRom("Alpha Noise.nes");
+        await owner.UploadRom("Beta Signal.nes", [2]);
+        await other.UploadRom("Alpha Signal Private.nes", [3]);
+        await owner.Api("POST", "favorites", new { romId = "id-100" });
+
+        const string filter = "?filter=signal&initial=a";
+        foreach (var (sort, expected) in new[]
+                 { ("", "id-100"), ("&sort=name", "id-100"), ("&sort=added", "id-0"), ("&sort=released&direction=desc", "id-50") })
+        {
+            var page = await owner.Page(path + filter + sort);
+            Assert.Equal(expected, page.GetProperty("roms")[0].Text("id"));
+        }
+        const string ordered = filter + "&sort=title";
+        var first = await owner.Page(path + ordered);
+        first.GetProperty("pagination").Is(new { current = 1, size = 100, total = 101, pages = 2 });
+        Assert.Equal("A", first.Text("gameInitial"));
+        Assert.Equal("title", first.Text("gameSort"));
+        Assert.Equal("id-0", first.GetProperty("roms")[0].Text("id"));
+        Assert.Equal("id-99", first.GetProperty("roms")[99].Text("id"));
+        var second = await owner.Page(path + ordered + "&page=2");
+        Assert.Equal("id-100", second.GetProperty("roms").Single().Text("id"));
+        var descending = await owner.Page(path + ordered + "&direction=desc");
+        Assert.Equal("id-100", descending.GetProperty("roms")[0].Text("id"));
+        var favorites = await owner.Page(path + ordered + "&favorite=1");
+        Assert.Equal("id-100", favorites.GetProperty("roms").Single().Text("id"));
+        Assert.Empty((await reader.Page(path + ordered + "&favorite=1")).GetProperty("roms").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task InitialUsesMountedDisplayNamesCleanedLeavesAndArcadeFallback()
+    {
+        await using var site = new TestSite(mounted: true);
+        site.Source("roms/nes/A.nes", [1]);
+        site.Source("roms/nes/Z.nes", [2]);
+        site.Source("roms/nes/Shelf/[Demo] Birch (US).nes", [3]);
+        site.Source("roms/nes/Shelf/42.nes", [4]);
+        site.Source("gamelists/nes/gamelist.xml", """
+            <gameList>
+              <game><path>./A.nes</path><name>Zulu</name></game>
+              <game><path>./Z.nes</path><name>Ámber</name></game>
+            </gameList>
+            """u8.ToArray());
+        await site.StartIndexedAsync();
+        using var owner = site.Client();
+        const string path = "/library/platform/nes?sort=title";
+        var titles = await owner.Page(path);
+        Assert.Equal(["Shelf/42.nes", "Z.nes", "Shelf/[Demo] Birch (US).nes", "A.nes"],
+            titles.GetProperty("roms").EnumerateArray().Select(game => game.Text("fileName")));
+        foreach (var (initial, file) in new[] { ("A", "Z.nes"), ("B", "Shelf/[Demo] Birch (US).nes"), ("%23", "Shelf/42.nes") })
+        {
+            var page = await owner.Page($"{path}&initial={initial}");
+            Assert.Equal(file, page.GetProperty("roms").Single().Text("fileName"));
+        }
+        var id = titles.Rom("A.nes").Text("id");
+        await owner.Api("PATCH", $"roms/{id}", Form(("gameName", "")));
+        Assert.Empty((await owner.Page(path + "&initial=Z")).GetProperty("roms").EnumerateArray());
+        site.Sql("""
+            INSERT INTO roms (id, file_id, user_id, platform, file_name, raw_game_metadata, created_at, updated_at)
+            VALUES ('set', 'set-file', 'owner', 'arcade', 'set.zip', '{"libretro":{"name":"Orbit (World)"}}', 1, 1)
+            """);
+        var arcade = await owner.Page("/library/platform/arcade?initial=O&sort=title");
+        Assert.Equal("set", arcade.GetProperty("roms").Single().Text("id"));
+    }
+
     private static async Task Document(HttpClient http, string path, string basePath)
     {
         using var response = await http.Request("GET", path);

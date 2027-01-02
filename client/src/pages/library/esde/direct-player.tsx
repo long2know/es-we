@@ -8,13 +8,8 @@ import { useSettingsDialogOpen } from '../atoms.ts'
 import { EmulatorPortal } from '../components/emulator-portal/emulator-portal.tsx'
 import { EmulatorSessionProvider, useEmulatorSession } from '../components/emulator-portal/emulator-session-provider.tsx'
 import { useEmulator } from '../components/emulator-portal/hooks/use-emulator.ts'
-import { BioseMissingMessage } from '../components/game-buttons/biose-missing-message.tsx'
-import {
-  needsLaunchGesture,
-  useLaunchError,
-  useMissingBioses,
-  useUnsupportedReason,
-} from '../components/game-buttons/launch-checks.ts'
+import { GameReadiness } from '../components/game-buttons/game-readiness.tsx'
+import { needsLaunchGesture, useLaunchError, useLaunchIssue } from '../components/game-buttons/launch-checks.ts'
 import { FocusIndicator } from '../components/library-layout/focus-indicator.tsx'
 import { SettingsDialog } from '../components/library-layout/layout-menu/settings-dialog/settings-dialog.tsx'
 import { useInputMapping } from '../hooks/use-input-mapping.ts'
@@ -30,7 +25,6 @@ interface LaunchFailure {
 const sessionCache = { provider: () => new Map() }
 
 export function DirectPlayer({ startFresh }: Readonly<{ startFresh: boolean }>) {
-  const { t } = useTranslation()
   const rom = useRom()
   const name = rom.gameName || getRomGoodcodes(rom).rom || rom.fileName
   const navigate = useNavigate()
@@ -44,10 +38,8 @@ export function DirectPlayer({ startFresh }: Readonly<{ startFresh: boolean }>) 
   const [exiting, setExiting] = useState(false)
   const leaving = useRef(false)
   const { cancelKey, confirmKey } = useInputMapping()
-  const unsupported = useUnsupportedReason()
-  const missing = useMissingBioses()
+  const issue = useLaunchIssue(rom)
   const message = useLaunchError(failure?.error, Boolean(failure?.playlistStartFailed))
-  const unavailable = rom.mountedSource && !rom.mountedSource.available
   const back = useCallback(() => {
     if (!leaving.current) {
       leaving.current = true
@@ -77,11 +69,7 @@ export function DirectPlayer({ startFresh }: Readonly<{ startFresh: boolean }>) 
 
   if (exiting || navigation.state !== 'idle') return <PlayerScreen name={name} romId={rom.id} />
 
-  const error =
-    unsupported ||
-    (unavailable && t('game.metadataRepair.source-unavailable')) ||
-    (missing?.length ? <BioseMissingMessage bioses={missing} /> : null) ||
-    (failure && message)
+  const error = issue ? <GameReadiness issue={issue} rom={rom} /> : failure && message
   const screen = { back, cancelKey, confirmKey, name, romId: rom.id }
 
   return (
@@ -90,7 +78,7 @@ export function DirectPlayer({ startFresh }: Readonly<{ startFresh: boolean }>) 
       {error || settingsOpen ? (
         <>
           <PlayerScreen {...screen} error={error} retry={failure ? () => setFailure(undefined) : revalidate} />
-          <SettingsDialog esde onOpenChange={setSettingsOpen} open={settingsOpen} />
+          {settingsOpen ? <SettingsDialog esde onOpenChange={setSettingsOpen} open /> : null}
         </>
       ) : (
         <SWRConfig key={manual ? 'gesture' : 'auto'} value={sessionCache}>

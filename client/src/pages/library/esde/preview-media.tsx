@@ -1,3 +1,4 @@
+import { uniqBy } from 'es-toolkit'
 import { useTranslation } from 'react-i18next'
 import type { Rom } from '#@/api/models.ts'
 import { getEsdeCoverFileIds } from '#@/utils/client/mounted-cover.ts'
@@ -7,9 +8,36 @@ import { getFileUrl } from '../utils/file.ts'
 import { BrowseArtwork } from './browse-artwork.tsx'
 import { PreviewVideo } from './preview-video.tsx'
 
+const mediaOrder = ['screenshots', 'miximages', 'covers', '3dboxes', 'marquees', 'videos'] as const
+type MediaKind = (typeof mediaOrder)[number]
+
+export function getLocalMedia(rom: Rom) {
+  const covers = getEsdeCoverFileIds(rom)
+  const removed = rom.mountedSource?.artwork === 'manual' && !rom.gameBoxartFileIds
+  const files: Record<MediaKind, string[]> = {
+    screenshots: [],
+    miximages: [],
+    covers: rom.gameBoxartFileIds?.split(',') ?? [],
+    '3dboxes': [],
+    marquees: [],
+    videos: [],
+  }
+  for (const { fileId, kind } of rom.mountedSource?.esde?.media ?? []) {
+    if (kind === 'manuals') continue
+    if (kind === 'videos' || (kind === 'marquees' ? !removed : covers.includes(fileId))) {
+      files[kind].push(fileId)
+    }
+  }
+  for (const fileId of rom.gameThumbnailFileIds?.split(',') ?? []) {
+    if (isImageFile(fileId)) files.screenshots.push(fileId)
+    if (isVideoFile(fileId)) files.videos.push(fileId)
+  }
+  const items = mediaOrder.flatMap((kind) => files[kind].filter(Boolean).map((fileId) => ({ fileId, kind })))
+  return uniqBy(items, ({ fileId }) => fileId)
+}
+
 export function gameClip(rom: Rom) {
-  return rom.mountedSource?.esde?.media?.find(({ kind }) => kind === 'videos')?.fileId ||
-    rom.gameThumbnailFileIds?.split(',').find(isVideoFile)
+  return getLocalMedia(rom).find(({ kind }) => kind === 'videos')?.fileId
 }
 
 interface PreviewMediaProps {
@@ -22,18 +50,12 @@ interface PreviewMediaProps {
 export function PreviewMedia({ rom, themeImage, themed, video }: Readonly<PreviewMediaProps>) {
   const { t } = useTranslation()
   const { fail, failed } = useMediaFailures()
-  const media = rom.mountedSource?.esde?.media
-  const covers = getEsdeCoverFileIds(rom)
-  const stills = [
-    media?.find(({ kind, fileId }) => kind === 'screenshots' && covers.includes(fileId))?.fileId,
-    rom.gameThumbnailFileIds?.split(',').find(isImageFile),
-    media?.find(({ kind, fileId }) => kind === 'miximages' && covers.includes(fileId))?.fileId,
-  ]
-  const images = [themeImage, ...stills.map((id) => id && getFileUrl(id))]
+  const media = getLocalMedia(rom)
+  const stills = media.filter(({ kind }) => kind === 'screenshots' || kind === 'miximages')
+  const images = [themeImage, ...stills.map(({ fileId }) => getFileUrl(fileId))]
   const image = images.find((src) => src && !failed(src))
-  const clip = gameClip(rom)
-  const removed = rom.mountedSource?.artwork === 'manual' && !rom.gameBoxartFileIds
-  const marquee = !themed && !removed && media?.find(({ kind }) => kind === 'marquees')?.fileId
+  const clip = media.find(({ kind }) => kind === 'videos')?.fileId
+  const marquee = !themed && media.find(({ kind }) => kind === 'marquees')?.fileId
   const unavailable = video ? <span className='esde-no-video'>{t('esde.browse.noVideo', 'No video available')}</span> : null
 
   return (
@@ -52,7 +74,7 @@ export function PreviewMedia({ rom, themeImage, themed, video }: Readonly<Previe
       {clip ? (
         <PreviewVideo
           fallback={unavailable}
-          key={JSON.stringify([rom.id, clip, images, covers, rom.gameBoxartFileIds, marquee])}
+          key={JSON.stringify([rom.id, themeImage, media])}
           marquee={marquee || undefined}
           src={getFileUrl(clip)}
         />

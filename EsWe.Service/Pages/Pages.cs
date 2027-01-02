@@ -347,6 +347,7 @@ internal static partial class Api
             {
                 "added" => "added",
                 "released" => "released",
+                "title" when platform is not null => "title",
                 _ => "name"
             };
             var direction = query.GetValueOrDefault("direction") == "desc" ? "desc" : "asc";
@@ -354,12 +355,16 @@ internal static partial class Api
             var filter = query.GetValueOrDefault("filter", "").Trim();
             if (filter.Length > 128)
                 filter = filter[..128].TrimEnd();
+            var initial = platform is not null && query.GetValueOrDefault("initial") is [var letter] &&
+                (char.IsAsciiLetter(letter) || letter == '#') ? char.ToUpperInvariant(letter).ToString() : "";
             var data = ListRoms(c, platform, favorite, PageNumber(), orderBy: sort, direction: direction,
-                gameFilter: platform is null ? null : filter);
+                gameFilter: platform is null ? null : filter, initial: initial);
             if (platform is not null)
             {
                 data["favorite"] = favorite;
                 data["gameFilter"] = filter;
+                data["gameInitial"] = initial;
+                data["gameSort"] = sort;
                 data["platform"] = platform;
                 data["title"] = Text("platform." + platform);
             }

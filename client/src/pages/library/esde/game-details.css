@@ -85,7 +85,8 @@
     margin-inline-start: 0;
   }
 
-  .esde-info-actions .fui-Button:first-child:nth-last-child(3) {
+  .esde-info-actions .fui-Button:first-child:nth-last-child(3),
+  .esde-info-actions .fui-Button:only-child {
     grid-column: 1 / -1;
   }
 }
@@ -94,6 +95,10 @@
   .fui-DialogSurface.esde-info-dialog {
     gap: 0.5rem;
     padding: 1rem;
+  }
+
+  .esde-info-dialog [role='status'] {
+    line-height: 1.25;
   }
 
   .esde-info-cover {

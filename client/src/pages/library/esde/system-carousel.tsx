@@ -5,6 +5,7 @@ import { Link, useLoaderData } from 'react-router'
 import { isPlatformName, platformMap } from '#@/constants/platform.ts'
 import type { loader } from '#@/pages/routes/library-home.tsx'
 import { getPlatformDevicePhoto } from '#@/utils/client/library.ts'
+import { IndexedSystems } from '../components/indexed-systems.tsx'
 import { useMountedLibrary } from '../hooks/use-mounted-library.ts'
 import { useNavigationLinks } from '../hooks/use-navigation-links.ts'
 import { BrowseLayout } from './browse-layout.tsx'
@@ -38,6 +39,7 @@ export function SystemCarousel() {
   const { position, remember } = useBrowsePosition()
   const account = useBrowseKey()
   const searchReturn = useSearchReturn(account)
+  const rail = useRef<HTMLDivElement>(null)
   const scrollingByGesture = useRef(false)
   const systems = groups.flatMap(({ links }) =>
     links.flatMap(({ name, text, iconUrl, to }) => isPlatformName(name) ? [{ name, text, iconUrl, to }] : []),
@@ -55,6 +57,13 @@ export function SystemCarousel() {
     year,
     indexed !== undefined && t('mountedLibrary.indexedCount', { count: indexed }),
   ].filter(Boolean)
+  const addSystems = (
+    <IndexedSystems
+      onAdded={(name) => rail.current?.querySelector<HTMLAnchorElement>(`[data-platform="${name}"]`)?.focus()}
+      surface='esde'
+    />
+  )
+  const otherSystems = data?.indexed ? t('mountedLibrary.indexedElsewhere', { count: data.indexed }) : null
 
   function beginGesture() {
     scrollingByGesture.current = true
@@ -74,6 +83,7 @@ export function SystemCarousel() {
       key={account}
       platform={selected?.name}
       searchReturn={searchReturn}
+      systemAction={selected ? addSystems : undefined}
       title={t('esde.browse.systems', 'Systems')}
       total={systems.length}
       view='system'
@@ -86,6 +96,7 @@ export function SystemCarousel() {
             onPointerDown={beginGesture}
             onScrollEnd={finishScroll}
             onWheel={beginGesture}
+            ref={rail}
           >
             {systems.map(({ name, text, iconUrl, to }, i) => {
               const active = i === index
@@ -124,12 +135,15 @@ export function SystemCarousel() {
             <h2>{selected.text}</h2>
             {stats.length > 0 ? <p>{stats.join('  ·  ')}</p> : null}
             {!hideEmpty && empty ? (
-              <p>{t('esde.browse.emptyLibrary', 'No games yet. Switch to Classic to manage your library.')}</p>
+              <p>{otherSystems ?? t('esde.browse.emptyLibrary', 'No games yet. Switch to Classic to manage your library.')}</p>
             ) : null}
           </div>
         </>
       ) : (
-        <p className='esde-empty' role='status'>{t('esde.browse.noSystems', 'Choose systems in Settings to get started.')}</p>
+        <div className='esde-empty'>
+          <p role='status'>{otherSystems ?? t('esde.browse.noSystems', 'Choose systems in Settings to get started.')}</p>
+          {addSystems}
+        </div>
       )}
     </BrowseLayout>
   )
